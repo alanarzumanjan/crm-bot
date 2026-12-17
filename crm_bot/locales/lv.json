@@ -42,6 +42,7 @@
   "btn_contacts": "Kontakti",
   "contacts_hours": "Darba laiks:",
   "closed": "slēgts",
+  "too_many": "Sasniegts gaidāmo pierakstu limits ({count}). Lai pierakstītos vēlreiz, atceliet vai pārceliet kādu sadaļā „Mani pieraksti”.",
   "weekdays": [
     "P",
     "O",

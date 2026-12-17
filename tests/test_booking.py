@@ -6,7 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from crm_bot import booking, repo
-from crm_bot.booking import BookingNotFound, Rules, SlotUnavailable, TooLate
+from crm_bot.booking import BookingNotFound, Rules, SlotUnavailable, TooLate, TooManyBookings
 
 RIGA = ZoneInfo("Europe/Riga")
 RULES = Rules(tz=RIGA, horizon_days=7, lead=timedelta(hours=1), step=timedelta(minutes=30))
@@ -165,3 +165,25 @@ async def test_reschedule_to_taken_time_keeps_old_booking(session):
     await session.refresh(old)
     assert old.status == "active"
     assert await session.scalar(text("SELECT count(*) FROM bookings WHERE status = 'active'")) == 2
+
+
+async def test_limit_of_active_bookings(session):
+    rules = Rules(tz=RIGA, horizon_days=7, lead=timedelta(hours=1), step=timedelta(minutes=30), max_active=2)
+    c = await client(session)
+    first, _ = await booking.book(session, rules, c, 1, at(MONDAY, 10), NOW)
+    await booking.book(session, rules, c, 1, at(MONDAY, 11), NOW)
+    with pytest.raises(TooManyBookings):
+        await booking.book(session, rules, c, 1, at(MONDAY, 11, 30), NOW)
+
+    # moving a booking is fine at the limit
+    _, moved, _ = await booking.reschedule(session, rules, c, first.id, at(MONDAY, 10, 30), NOW)
+    # a canceled booking frees a place
+    await booking.client_cancel(session, rules, c.id, moved.id, NOW)
+    await booking.book(session, rules, c, 1, at(MONDAY, 11, 30), NOW)
+
+
+async def test_master_bookings_are_not_limited(session):
+    rules = Rules(tz=RIGA, horizon_days=7, lead=timedelta(hours=1), step=timedelta(minutes=30), max_active=1)
+    for hour in (10, 11):
+        await booking.master_book(session, rules, 1, at(MONDAY, hour), "Anna", "+371", NOW)
+    assert await session.scalar(text("SELECT count(*) FROM bookings")) == 2

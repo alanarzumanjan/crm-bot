@@ -219,3 +219,16 @@ async def test_contacts_and_address_in_confirmation(env_with_contacts):
     ts = kb.to_ts(datetime(2027, 1, 11, 11, tzinfo=RIGA))
     await dp.feed_update(bot, press(kb.Confirm(svc=1, ts=ts)))
     assert api.texts_to(CLIENT.id)[-1] == "Jūs esat pierakstīts: Griezums, P 11.01 plkst. 11:00.\nBrivibas iela 1, Riga"
+
+
+@pytest.fixture
+async def env_limit_one(migrated, conn, monkeypatch):
+    async for dp, bot, api in bot_env(conn, monkeypatch, max_active_bookings=1):
+        yield dp, bot, api, conn
+
+
+async def test_limit_is_explained_before_booking(env_limit_one):
+    dp, bot, api, conn = env_limit_one
+    await client_with_booking(conn)
+    await dp.feed_update(bot, press(kb.Menu(action="book")))
+    assert api.texts()[-1].startswith("You have reached the limit of upcoming bookings (1).")

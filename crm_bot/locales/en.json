@@ -42,6 +42,7 @@
   "btn_contacts": "Contacts",
   "contacts_hours": "Working hours:",
   "closed": "closed",
+  "too_many": "You have reached the limit of upcoming bookings ({count}). To book another, cancel or reschedule one in My bookings.",
   "weekdays": [
     "Mon",
     "Tue",

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,6 +26,10 @@ class TooLate(Exception):
     """Less than the notice period is left before the visit."""
 
 
+class TooManyBookings(Exception):
+    """The client already holds the maximum number of upcoming bookings."""
+
+
 @dataclass(frozen=True)
 class Rules:
     tz: ZoneInfo
@@ -32,6 +37,7 @@ class Rules:
     lead: timedelta
     step: timedelta
     notice: timedelta = timedelta(hours=2)
+    max_active: int = 0  # 0 means no limit
 
     @classmethod
     def from_settings(cls, s: Settings) -> "Rules":
@@ -41,6 +47,7 @@ class Rules:
             lead=timedelta(minutes=s.min_lead_minutes),
             step=timedelta(minutes=s.slot_step_minutes),
             notice=timedelta(minutes=s.cancel_notice_minutes),
+            max_active=s.max_active_bookings,
         )
 
     def today(self, now: datetime) -> date:
@@ -122,6 +129,9 @@ async def book(
     racing for the same time are stopped by the no_overlap constraint.
     """
     service = await _active_service(session, service_id)
+    # lock the client row so two quick confirms cannot both pass the limit
+    await session.execute(select(Client.id).where(Client.id == client.id).with_for_update())
+    await check_limit(session, rules, client.id, now)
     day = starts_at.astimezone(rules.tz).date()
     if starts_at not in await available_times(session, rules, service_id, day, now):
         raise SlotUnavailable
@@ -248,3 +258,9 @@ async def master_book(
             raise SlotUnavailable from e
         raise
     return booking, client, service
+
+
+async def check_limit(session: AsyncSession, rules: Rules, client_id: int, now: datetime) -> None:
+    """Raises TooManyBookings when the client is at the limit."""
+    if rules.max_active and len(await repo.upcoming_bookings(session, client_id, now)) >= rules.max_active:
+        raise TooManyBookings

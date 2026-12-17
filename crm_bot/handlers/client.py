@@ -10,7 +10,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message, ReplyKey
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from crm_bot import booking, clock, keyboards as kb, repo
-from crm_bot.booking import BookingNotFound, Rules, SlotUnavailable, TooLate
+from crm_bot.booking import BookingNotFound, Rules, SlotUnavailable, TooLate, TooManyBookings
 from crm_bot.config import Settings
 from crm_bot.i18n import TEXTS, fmt_date, fmt_price, fmt_time, t, with_address
 from crm_bot.models import LANGUAGES, Booking, Client, Service
@@ -64,8 +64,14 @@ async def language_menu(callback: CallbackQuery) -> None:
 
 
 async def show_services(
-    callback: CallbackQuery, session: AsyncSession, lang: str, settings: Settings
+    callback: CallbackQuery, session: AsyncSession, rules: Rules, client: Client, lang: str, settings: Settings
 ) -> None:
+    try:
+        await booking.check_limit(session, rules, client.id, clock.now())
+    except TooManyBookings:
+        await edit(callback, t(lang, "too_many", count=rules.max_active), kb.menu(lang))
+        await callback.answer()
+        return
     items = await repo.active_services(session)
     if items:
         await edit(callback, t(lang, "choose_service"), kb.services(lang, items, settings.currency))
@@ -202,6 +208,11 @@ async def finish_booking(
     starts_at = kb.from_ts(ts)
     try:
         created, service = await booking.book(session, rules, client, service_id, starts_at, clock.now())
+    except TooManyBookings:
+        await session.commit()  # keep the contact if it was just shared
+        await message.answer(t(lang, "too_many", count=rules.max_active), reply_markup=ReplyKeyboardRemove())
+        await message.answer(t(lang, "menu"), reply_markup=kb.menu(lang))
+        return
     except SlotUnavailable:
         await session.commit()  # keep the contact if it was just shared
         await message.answer(t(lang, "slot_taken"), reply_markup=ReplyKeyboardRemove())
