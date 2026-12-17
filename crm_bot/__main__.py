@@ -42,11 +42,12 @@ async def main() -> None:
     dp = build_dispatcher(settings, sessionmaker)
     bot = Bot(settings.bot_token)
     await bot.set_my_commands(CLIENT_COMMANDS, scope=BotCommandScopeDefault())
-    try:
-        await bot.set_my_commands(MASTER_COMMANDS, scope=BotCommandScopeChat(chat_id=settings.admin_id))
-    except TelegramAPIError:
-        # the master has not opened the bot yet; restart after they do
-        log.warning("could not set master commands")
+    for admin_id in settings.admins:
+        try:
+            await bot.set_my_commands(MASTER_COMMANDS, scope=BotCommandScopeChat(chat_id=admin_id))
+        except TelegramAPIError:
+            # this master has not opened the bot yet; restart after they do
+            log.warning("could not set master commands for %s", admin_id)
     reminder_task = asyncio.create_task(
         reminders.run(bot, sessionmaker, Rules.from_settings(settings))
     )

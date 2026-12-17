@@ -20,6 +20,8 @@ RIGA = ZoneInfo("Europe/Riga")
 NOW = datetime(2027, 1, 10, 18, tzinfo=RIGA)  # Sunday
 CLIENT = User(id=100, is_bot=False, first_name="Anna")
 ADMIN = User(id=999, is_bot=False, first_name="Master")
+# a second master; its id sorts first, so the last notice goes to ADMIN
+ADMIN2 = User(id=500, is_bot=False, first_name="Second")
 ids = count(1)
 
 
@@ -50,6 +52,9 @@ class FakeSession(BaseSession):
 
     def texts(self) -> list[str]:
         return [m.text for m in self.messages()]
+
+    def texts_to(self, chat_id: int) -> list[str]:
+        return [m.text for m in self.messages() if m.chat_id == chat_id]
 
     def last_markup(self):
         return self.messages()[-1].reply_markup
@@ -97,7 +102,7 @@ async def bot_env(conn, monkeypatch):
     await seed_haircut_and_hours(conn)
     monkeypatch.setattr(clock, "now", lambda: NOW)
     engine = create_async_engine(URL)
-    settings = Settings(bot_token="1:test", admin_id=ADMIN.id, database_url=URL)
+    settings = Settings(bot_token="1:test", admin_ids=f"{ADMIN.id},{ADMIN2.id}", database_url=URL)
     dp = build_dispatcher(settings, async_sessionmaker(engine, expire_on_commit=False))
     api = FakeSession()
     try:

@@ -7,7 +7,7 @@ Stack: Python 3.13, aiogram 3, SQLAlchemy 2 (async) with asyncpg, Alembic, Postg
 Run it:
 
 ```bash
-cp .env.example .env    # set BOT_TOKEN, ADMIN_ID and the database password
+cp .env.example .env    # set BOT_TOKEN, ADMIN_IDS and the database password
 chmod 600 .env
 docker compose up -d --build
 docker compose logs -f bot
@@ -15,7 +15,7 @@ docker compose logs -f bot
 
 The bot container applies migrations on start, then starts polling. The database port is not exposed.
 
-The master is the Telegram user with `ADMIN_ID`. For them /start shows the command list instead of the booking menu, so test booking from another account.
+Masters are the Telegram users listed in `ADMIN_IDS`, comma separated (`111,222`). Every master can use the commands below and gets every booking notice. For a master /start shows the command list instead of the booking menu, so test booking from another account. The older single `ADMIN_ID` still works.
 
 ```
 /today, /tomorrow, /week        bookings, with cancel buttons for a day

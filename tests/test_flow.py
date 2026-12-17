@@ -50,7 +50,7 @@ async def test_new_client_books_a_haircut(env):
 
     own = Contact(phone_number="+37120000000", first_name="Anna", last_name="B", user_id=CLIENT.id)
     await dp.feed_update(bot, message(CLIENT, contact=own))
-    assert api.texts()[-2] == "You are booked: Haircut, Mon 11.01 at 10:00."
+    assert api.texts_to(CLIENT.id)[-1] == "You are booked: Haircut, Mon 11.01 at 10:00."
     admin_msg = api.sent[-1]
     assert admin_msg.chat_id == ADMIN.id
     assert "Haircut, Mon 11.01 at 10:00" in admin_msg.text and "+37120000000" in admin_msg.text
@@ -72,7 +72,7 @@ async def test_returning_client_with_phone_books_without_contact_step(env):
 
     ts = kb.to_ts(datetime(2027, 1, 11, 11, tzinfo=RIGA))
     await dp.feed_update(bot, press(kb.Confirm(svc=1, ts=ts)))
-    assert api.texts()[-2] == "Вы записаны: Стрижка, Пн 11.01 в 11:00."
+    assert api.texts_to(CLIENT.id)[-1] == "Вы записаны: Стрижка, Пн 11.01 в 11:00."
 
 
 async def test_taken_time_shows_days_again(env):
@@ -140,7 +140,7 @@ async def test_my_bookings_and_cancel(env):
     assert api.texts()[-1] == "Cancel this booking?\nHaircut, Mon 11.01 at 10:00"
 
     await dp.feed_update(bot, press(kb.CancelDo(id=1)))
-    assert api.texts()[-2].startswith("Booking canceled.")
+    assert api.texts_to(CLIENT.id)[-1].startswith("Booking canceled.")
     assert api.sent[-1].chat_id == ADMIN.id
     assert api.sent[-1].text == "Canceled by client: Haircut, Mon 11.01 at 10:00\nAnna, +371"
     assert await conn.scalar(text("SELECT status FROM bookings")) == "canceled_by_client"
@@ -163,7 +163,7 @@ async def test_reschedule(env):
     assert api.texts()[-1] == "Move your booking?\nHaircut\nFrom: Mon 11.01 at 10:00\nTo: Tue 12.01 at 11:00"
 
     await dp.feed_update(bot, press(kb.MoveDo(id=1, ts=ts)))
-    assert api.texts()[-2] == "Booking moved: Haircut, Tue 12.01 at 11:00."
+    assert api.texts_to(CLIENT.id)[-1] == "Booking moved: Haircut, Tue 12.01 at 11:00."
     assert api.sent[-1].text == "Moved by client: Haircut, from Mon 11.01 10:00 to Tue 12.01 11:00\nAnna, +371"
     rows = (await conn.execute(text("SELECT status FROM bookings ORDER BY id"))).scalars().all()
     assert rows == ["canceled_by_client", "active"]

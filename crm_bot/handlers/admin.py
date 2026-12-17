@@ -55,7 +55,7 @@ class CancelDo(CallbackData, prefix="acd"):
 
 def is_admin(event: TelegramObject, settings: Settings) -> bool:
     user = getattr(event, "from_user", None)
-    return user is not None and user.id == settings.admin_id
+    return user is not None and user.id in settings.admins
 
 
 def booking_line(b: Booking, c: Client, s: Service, tz) -> str:

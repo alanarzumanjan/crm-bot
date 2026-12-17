@@ -31,10 +31,12 @@ async def edit(callback: CallbackQuery, text: str, markup: InlineKeyboardMarkup 
 
 
 async def notify_admin(bot: Bot, settings: Settings, text: str) -> None:
-    try:
-        await bot.send_message(settings.admin_id, text)
-    except TelegramAPIError:
-        log.exception("could not notify admin")
+    """Sends to every master; one failing does not stop the others."""
+    for admin_id in sorted(settings.admins):
+        try:
+            await bot.send_message(admin_id, text)
+        except TelegramAPIError:
+            log.exception("could not notify admin %s", admin_id)
 
 
 def all_languages_prompt() -> str:

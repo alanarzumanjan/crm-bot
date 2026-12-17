@@ -6,7 +6,8 @@ import pytest
 from sqlalchemy import text
 
 from crm_bot.handlers.admin import CancelAsk, CancelDo
-from tests.fake_telegram import ADMIN, CLIENT, bot_env, command, press
+from crm_bot import keyboards as kb
+from tests.fake_telegram import ADMIN, ADMIN2, CLIENT, RIGA, bot_env, command, press
 
 
 @pytest.fixture
@@ -115,3 +116,18 @@ async def test_week(env):
     await add_booking(conn, "2027-01-12 08:00+00:00", "2027-01-12 08:30+00:00")
     await dp.feed_update(bot, command("/week", ADMIN))
     assert api.texts()[-1] == "Tue 12.01\n#1 10:00-10:30 Haircut, Anna, +371"
+
+
+async def test_second_master_has_commands_and_gets_notices(env):
+    dp, bot, api, conn = env
+    await dp.feed_update(bot, command("/hours", ADMIN2))
+    assert api.texts()[-1].startswith("Mon 10:00-12:00")
+
+    await add_booking(conn, "2027-01-11 08:00+00:00", "2027-01-11 08:30+00:00", language="en")
+    ts = kb.to_ts(datetime(2027, 1, 11, 11, tzinfo=RIGA))
+    await dp.feed_update(bot, press(kb.Confirm(svc=1, ts=ts), CLIENT))
+    notices = [(m.chat_id, m.text.splitlines()[0]) for m in api.messages()[-2:]]
+    assert notices == [
+        (ADMIN2.id, "New booking: Haircut, Mon 11.01 at 11:00"),
+        (ADMIN.id, "New booking: Haircut, Mon 11.01 at 11:00"),
+    ]
