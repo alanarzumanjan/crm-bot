@@ -1,7 +1,7 @@
 from functools import lru_cache
 from zoneinfo import ZoneInfo
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -9,7 +9,10 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     bot_token: str = Field(min_length=1)
-    admin_id: int
+    # Telegram user ids of the masters, comma separated: "111,222"
+    admin_ids: str = ""
+    # older single-master setting, still accepted
+    admin_id: int | None = None
     database_url: str = Field(min_length=1)
     timezone: str = "Europe/Riga"
     currency: str = "EUR"
@@ -20,6 +23,19 @@ class Settings(BaseSettings):
     slot_step_minutes: int = Field(default=30, ge=5)
     # clients can cancel or reschedule until this many minutes before the visit
     cancel_notice_minutes: int = Field(default=120, ge=0)
+
+    @model_validator(mode="after")
+    def check_admins(self) -> "Settings":
+        if not self.admins:
+            raise ValueError("set ADMIN_IDS to at least one Telegram user id")
+        return self
+
+    @property
+    def admins(self) -> frozenset[int]:
+        ids = {int(part) for part in self.admin_ids.replace(" ", "").split(",") if part}
+        if self.admin_id is not None:
+            ids.add(self.admin_id)
+        return frozenset(ids)
 
     @property
     def tz(self) -> ZoneInfo:
