@@ -111,3 +111,15 @@ def test_days_with_slots_skips_full_and_closed_days():
 def test_days_with_slots_drops_today_when_it_is_over():
     days = days_with_slots(schedule(), MONDAY, 2, MIN30, [], earliest=at(MONDAY, 13, 45))
     assert days == [date(2027, 1, 12)]
+
+
+def test_break_is_not_bookable():
+    s = schedule(breaks={0: (time(12), time(13))}, hours={0: (time(10), time(14))})
+    slots = hhmm(free_slots(s, MONDAY, HOUR, [], LONG_AGO))
+    # 11:30 would run into the break, 12:00 and 12:30 are inside it
+    assert slots == ["10:00", "10:30", "11:00", "13:00"]
+
+
+def test_break_applies_only_to_its_weekday():
+    s = schedule(breaks={1: (time(11), time(12))})
+    assert "11:00" in hhmm(free_slots(s, MONDAY, MIN30, [], LONG_AGO))

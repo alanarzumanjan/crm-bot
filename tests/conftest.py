@@ -37,7 +37,10 @@ async def conn(migrated):
     engine = create_async_engine(URL)
     async with engine.connect() as connection:
         await connection.execute(
-            text("TRUNCATE reminders, bookings, day_off, working_hours, services, clients RESTART IDENTITY CASCADE")
+            text(
+                "TRUNCATE reminders, bookings, blocks, day_off, working_hours, services, clients "
+                "RESTART IDENTITY CASCADE"
+            )
         )
         await connection.commit()
         yield connection

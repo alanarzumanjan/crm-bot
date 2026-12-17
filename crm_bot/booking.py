@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from crm_bot import repo
 from crm_bot.config import Settings
 from crm_bot.models import ACTIVE, CANCELED_BY_CLIENT, Booking, Client, Service
-from crm_bot.slots import Schedule, days_with_slots, free_slots
+from crm_bot.slots import Schedule, days_with_slots, free_slots, overlaps
 
 
 class SlotUnavailable(Exception):
@@ -52,9 +52,11 @@ class Rules:
         return start, end
 
 
-async def _schedule(session: AsyncSession, rules: Rules, now: datetime) -> Schedule:
+async def schedule(session: AsyncSession, rules: Rules, now: datetime) -> Schedule:
+    rows = await repo.working_hours(session)
     return Schedule(
-        hours=await repo.working_hours(session),
+        hours={r.weekday: (r.start_time, r.end_time) for r in rows},
+        breaks={r.weekday: (r.break_start, r.break_end) for r in rows if r.break_start},
         tz=rules.tz,
         days_off=await repo.days_off(session, rules.today(now)),
         step=rules.step,
@@ -76,7 +78,7 @@ async def available_days(
     start, _ = rules.day_bounds(first)
     _, end = rules.day_bounds(first + timedelta(days=rules.horizon_days - 1))
     return days_with_slots(
-        await _schedule(session, rules, now),
+        await schedule(session, rules, now),
         first,
         rules.horizon_days,
         timedelta(minutes=service.duration_min),
@@ -98,7 +100,7 @@ async def available_times(
         return []
     start, end = rules.day_bounds(day)
     return free_slots(
-        await _schedule(session, rules, now),
+        await schedule(session, rules, now),
         day,
         timedelta(minutes=service.duration_min),
         await repo.busy_intervals(session, start, end, exclude_id),
@@ -193,3 +195,56 @@ async def reschedule(
         old, _, _ = await client_cancel(session, rules, client.id, booking_id, now)
         new, service = await book(session, rules, client, old.service_id, new_start, now)
     return old, new, service
+
+
+async def master_times(session: AsyncSession, rules: Rules, service_id: int, day: date, now: datetime) -> list[datetime]:
+    """Free start times for a booking the master makes: no lead time and no
+    booking horizon, the rest as for clients."""
+    service = await repo.get_service(session, service_id)
+    if service is None:
+        raise SlotUnavailable
+    start, end = rules.day_bounds(day)
+    return free_slots(
+        await schedule(session, rules, now),
+        day,
+        timedelta(minutes=service.duration_min),
+        await repo.busy_intervals(session, start, end),
+        now,
+    )
+
+
+async def master_book(
+    session: AsyncSession,
+    rules: Rules,
+    service_id: int,
+    starts_at: datetime,
+    name: str | None,
+    phone: str | None,
+    now: datetime,
+) -> tuple[Booking, Client, Service]:
+    """A booking the master makes by hand, for a phone call or a walk-in.
+
+    Working hours are not enforced, the master may stay late. Overlaps with
+    other bookings and blocked time are refused. Earlier today is allowed, so
+    a walk-in can be recorded after the fact."""
+    service = await repo.get_service(session, service_id)
+    if service is None:
+        raise SlotUnavailable
+    if starts_at.astimezone(rules.tz).date() < rules.today(now):
+        raise SlotUnavailable
+    ends_at = starts_at + timedelta(minutes=service.duration_min)
+    if overlaps(starts_at, ends_at, await repo.busy_intervals(session, starts_at, ends_at)):
+        raise SlotUnavailable
+
+    client = await repo.offline_client(session, name, phone)
+    booking = Booking(
+        client_id=client.id, service_id=service.id, starts_at=starts_at, ends_at=ends_at, source="master"
+    )
+    try:
+        async with session.begin_nested():
+            session.add(booking)
+    except IntegrityError as e:
+        if "no_overlap" in str(e.orig):
+            raise SlotUnavailable from e
+        raise
+    return booking, client, service

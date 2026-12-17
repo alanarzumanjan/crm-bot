@@ -79,3 +79,39 @@ def test_id():
     assert parse_id("#12") == 12
     with pytest.raises(ValueError):
         parse_id("x")
+
+
+def test_hours():
+    from crm_bot.admin_parse import parse_hours
+
+    assert parse_hours("sun off").hours is None
+    h = parse_hours("mon 10:00-19:00 break 13:00-14:00")
+    assert (h.weekday, h.hours, h.pause) == (0, (time(10), time(19)), (time(13), time(14)))
+    assert parse_hours("tue 9-18").pause is None
+    with pytest.raises(ValueError):
+        parse_hours("mon 10:00-19:00 break 18:00-20:00")
+
+
+def test_contact():
+    from crm_bot.admin_parse import parse_contact
+
+    assert parse_contact("Anna +371 2000 0000") == ("Anna", "+37120000000")
+    assert parse_contact("Anna Berzina") == ("Anna Berzina", None)
+    assert parse_contact("20000000") == (None, "20000000")
+    assert parse_contact("") == (None, None)
+
+
+def test_manual_booking_and_block():
+    from crm_bot.admin_parse import parse_block, parse_manual_booking
+
+    b = parse_manual_booking("18.01 14:00 1 Anna +37120000000", TODAY)
+    assert (b.day, b.start, b.service_id, b.name, b.phone) == (
+        date(2027, 1, 18), time(14), 1, "Anna", "+37120000000"
+    )
+    assert parse_manual_booking("18.01 14:00 2", TODAY).name is None
+    with pytest.raises(ValueError):
+        parse_manual_booking("18.01 14:00", TODAY)
+
+    blk = parse_block("18.01 13:00-14:00 lunch", TODAY)
+    assert (blk.day, blk.start, blk.end, blk.note) == (date(2027, 1, 18), time(13), time(14), "lunch")
+    assert parse_block("18.01 13-14", TODAY).note is None

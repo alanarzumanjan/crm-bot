@@ -20,6 +20,8 @@ class Schedule:
     # inclusive date ranges when the master does not work
     days_off: Sequence[tuple[date, date]] = field(default_factory=tuple)
     step: timedelta = timedelta(minutes=30)
+    # weekday -> (break start, break end), e.g. lunch
+    breaks: Mapping[int, tuple[time, time]] = field(default_factory=dict)
 
     def is_day_off(self, day: date) -> bool:
         return any(start <= day <= end for start, end in self.days_off)
@@ -32,6 +34,12 @@ class Schedule:
             datetime.combine(day, opening, tzinfo=self.tz),
             datetime.combine(day, closing, tzinfo=self.tz),
         )
+
+    def break_interval(self, day: date) -> Interval | None:
+        if day.weekday() not in self.breaks:
+            return None
+        start, end = self.breaks[day.weekday()]
+        return datetime.combine(day, start, tzinfo=self.tz), datetime.combine(day, end, tzinfo=self.tz)
 
 
 def overlaps(start: datetime, end: datetime, busy: Iterable[Interval]) -> bool:
@@ -61,6 +69,9 @@ def free_slots(
     opening, closing = interval
 
     busy = [(s, e) for s, e in busy if s < closing and opening < e]
+    pause = schedule.break_interval(day)
+    if pause:
+        busy.append(pause)
     slots = []
     start = opening
     while start + duration <= closing:

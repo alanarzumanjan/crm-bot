@@ -41,7 +41,8 @@ class Client(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    telegram_id: Mapped[int] = mapped_column(BigInteger, unique=True)
+    # None for clients the master booked by phone
+    telegram_id: Mapped[int | None] = mapped_column(BigInteger, unique=True)
     name: Mapped[str | None] = mapped_column(Text)
     phone: Mapped[str | None] = mapped_column(String(32))
     language: Mapped[str] = mapped_column(String(2), server_default="en")
@@ -68,17 +69,25 @@ class Service(Base):
 
 
 class WorkingHours(Base):
-    """One working interval per weekday (0 = Monday). No row means day off."""
+    """One working interval per weekday (0 = Monday) with an optional break.
+    No row means a day off."""
 
     __tablename__ = "working_hours"
     __table_args__ = (
         CheckConstraint("weekday BETWEEN 0 AND 6", name="weekday_range"),
         CheckConstraint("start_time < end_time", name="start_before_end"),
+        CheckConstraint(
+            "(break_start IS NULL AND break_end IS NULL) OR "
+            "(start_time <= break_start AND break_start < break_end AND break_end <= end_time)",
+            name="break_inside_hours",
+        ),
     )
 
     weekday: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
     start_time: Mapped[time]
     end_time: Mapped[time]
+    break_start: Mapped[time | None]
+    break_end: Mapped[time | None]
 
 
 class DayOff(Base):
@@ -99,6 +108,7 @@ class Booking(Base):
             "status IN ('active', 'canceled_by_client', 'canceled_by_master')",
             name="status_known",
         ),
+        CheckConstraint("source IN ('client', 'master')", name="source_known"),
         # Two active bookings can never overlap, even under concurrent inserts.
         ExcludeConstraint(
             (text("tstzrange(starts_at, ends_at, '[)')"), "&&"),
@@ -116,7 +126,21 @@ class Booking(Base):
     starts_at: Mapped[datetime] = mapped_column(TZ, index=True)
     ends_at: Mapped[datetime] = mapped_column(TZ)
     status: Mapped[str] = mapped_column(String(24), server_default=ACTIVE)
+    # who made it: the client in the bot or the master by hand
+    source: Mapped[str] = mapped_column(String(8), server_default="client")
     created_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
+
+
+class Block(Base):
+    """Time the master is not available: a lunch, an errand, a walk-in."""
+
+    __tablename__ = "blocks"
+    __table_args__ = (CheckConstraint("starts_at < ends_at", name="block_starts_before_ends"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    starts_at: Mapped[datetime] = mapped_column(TZ, index=True)
+    ends_at: Mapped[datetime] = mapped_column(TZ)
+    note: Mapped[str | None] = mapped_column(Text)
 
 
 class Reminder(Base):

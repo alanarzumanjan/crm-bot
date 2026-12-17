@@ -1,12 +1,22 @@
 """Database queries. Callers own the session and the transaction."""
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from crm_bot.models import ACTIVE, LANGUAGES, Booking, Client, DayOff, Reminder, Service, WorkingHours
+from crm_bot.models import (
+    ACTIVE,
+    LANGUAGES,
+    Block,
+    Booking,
+    Client,
+    DayOff,
+    Reminder,
+    Service,
+    WorkingHours,
+)
 from crm_bot.slots import Interval
 
 
@@ -42,9 +52,8 @@ async def get_service(session: AsyncSession, service_id: int) -> Service | None:
     return await session.get(Service, service_id)
 
 
-async def working_hours(session: AsyncSession) -> dict[int, tuple]:
-    rows = await session.scalars(select(WorkingHours))
-    return {r.weekday: (r.start_time, r.end_time) for r in rows}
+async def working_hours(session: AsyncSession) -> list[WorkingHours]:
+    return list(await session.scalars(select(WorkingHours).order_by(WorkingHours.weekday)))
 
 
 async def days_off(session: AsyncSession, since: date) -> list[tuple[date, date]]:
@@ -55,16 +64,18 @@ async def days_off(session: AsyncSession, since: date) -> list[tuple[date, date]
 async def busy_intervals(
     session: AsyncSession, start: datetime, end: datetime, exclude_id: int | None = None
 ) -> list[Interval]:
-    """Active bookings overlapping [start, end). `exclude_id` leaves out the
-    booking being rescheduled, so its own time is not shown as busy."""
-    query = select(Booking.starts_at, Booking.ends_at).where(
+    """Active bookings and blocked time overlapping [start, end).
+    `exclude_id` leaves out the booking being rescheduled, so its own time
+    is not shown as busy."""
+    bookings = select(Booking.starts_at, Booking.ends_at).where(
         Booking.status == ACTIVE,
         Booking.starts_at < end,
         Booking.ends_at > start,
     )
     if exclude_id is not None:
-        query = query.where(Booking.id != exclude_id)
-    rows = await session.execute(query)
+        bookings = bookings.where(Booking.id != exclude_id)
+    blocks = select(Block.starts_at, Block.ends_at).where(Block.starts_at < end, Block.ends_at > start)
+    rows = await session.execute(bookings.union_all(blocks))
     return [(s, e) for s, e in rows]
 
 
@@ -103,12 +114,22 @@ async def get_booking(session: AsyncSession, booking_id: int) -> tuple[Booking, 
     return tuple(row) if row else None
 
 
-async def set_working_hours(session: AsyncSession, weekday: int, start, end) -> None:
-    stmt = insert(WorkingHours).values(weekday=weekday, start_time=start, end_time=end)
+async def set_working_hours(
+    session: AsyncSession, weekday: int, start: time, end: time,
+    break_start: time | None = None, break_end: time | None = None,
+) -> None:
+    stmt = insert(WorkingHours).values(
+        weekday=weekday, start_time=start, end_time=end, break_start=break_start, break_end=break_end
+    )
     await session.execute(
         stmt.on_conflict_do_update(
             index_elements=[WorkingHours.weekday],
-            set_={"start_time": stmt.excluded.start_time, "end_time": stmt.excluded.end_time},
+            set_={
+                "start_time": stmt.excluded.start_time,
+                "end_time": stmt.excluded.end_time,
+                "break_start": stmt.excluded.break_start,
+                "break_end": stmt.excluded.break_end,
+            },
         )
     )
 
@@ -155,7 +176,10 @@ async def reminder_candidates(
     created_at), and the reminders already sent for them."""
     rows = (
         await session.execute(
-            select(Booking.id, Booking.starts_at, Booking.created_at).where(
+            select(Booking.id, Booking.starts_at, Booking.created_at)
+            .join(Client, Booking.client_id == Client.id)
+            .where(
+                Client.telegram_id.is_not(None),
                 Booking.status == ACTIVE,
                 Booking.starts_at > now,
                 Booking.starts_at <= now + horizon,
@@ -182,3 +206,37 @@ async def claim_reminder(session: AsyncSession, booking_id: int, kind: str) -> b
         .returning(Reminder.booking_id)
     )
     return claimed is not None
+
+
+async def offline_client(session: AsyncSession, name: str | None, phone: str | None) -> Client:
+    """A client without Telegram, for bookings the master makes by hand.
+    Reuses the client with the same phone number, if there is one."""
+    if phone:
+        existing = await session.scalar(select(Client).where(Client.phone == phone).limit(1))
+        if existing:
+            if name and not existing.name:
+                existing.name = name
+            return existing
+    client = Client(name=name, phone=phone)
+    session.add(client)
+    await session.flush()
+    return client
+
+
+async def add_block(session: AsyncSession, start: datetime, end: datetime, note: str | None) -> Block:
+    block = Block(starts_at=start, ends_at=end, note=note)
+    session.add(block)
+    await session.flush()
+    return block
+
+
+async def blocks_between(session: AsyncSession, start: datetime, end: datetime) -> list[Block]:
+    result = await session.scalars(
+        select(Block).where(Block.starts_at < end, Block.ends_at > start).order_by(Block.starts_at)
+    )
+    return list(result)
+
+
+async def delete_block(session: AsyncSession, block_id: int) -> bool:
+    result = await session.execute(delete(Block).where(Block.id == block_id))
+    return result.rowcount > 0

@@ -114,3 +114,74 @@ def parse_id(text: str) -> int:
     if not value.isdigit():
         raise ValueError(f"bad id: {text}")
     return int(value)
+
+
+@dataclass(frozen=True)
+class HoursArgs:
+    weekday: int
+    # None when the day is closed
+    hours: tuple[time, time] | None
+    pause: tuple[time, time] | None = None
+
+
+def parse_hours(text: str) -> HoursArgs:
+    """"mon off", "mon 10:00-19:00" or "mon 10:00-19:00 break 13:00-14:00"."""
+    day_text, _, rest = text.strip().partition(" ")
+    weekday = parse_weekday(day_text)
+    rest = rest.strip()
+    if rest.lower() == "off":
+        return HoursArgs(weekday, None)
+    hours_text, _, break_text = rest.partition(" break ")
+    hours = parse_time_range(hours_text)
+    pause = parse_time_range(break_text) if break_text else None
+    if pause and not (hours[0] <= pause[0] and pause[1] <= hours[1]):
+        raise ValueError("break must be inside working hours")
+    return HoursArgs(weekday, hours, pause)
+
+
+def parse_contact(text: str) -> tuple[str | None, str | None]:
+    """"Anna +371 2000 0000" -> ("Anna", "+37120000000"). Both parts optional."""
+    text = text.strip()
+    m = re.search(r"(\+?\d[\d\s-]{5,}\d)$", text)
+    if not m:
+        return text or None, None
+    phone = re.sub(r"[\s-]", "", m[1])
+    name = text[: m.start()].strip()
+    return name or None, phone
+
+
+@dataclass(frozen=True)
+class ManualBooking:
+    day: date
+    start: time
+    service_id: int
+    name: str | None
+    phone: str | None
+
+
+def parse_manual_booking(text: str, today: date) -> ManualBooking:
+    """"18.12 14:00 1 Anna +37120000000"."""
+    parts = text.strip().split(maxsplit=3)
+    if len(parts) < 3:
+        raise ValueError("usage: date time service_id [name] [phone]")
+    name, phone = parse_contact(parts[3]) if len(parts) == 4 else (None, None)
+    return ManualBooking(
+        parse_date(parts[0], today), parse_time(parts[1]), parse_id(parts[2]), name, phone
+    )
+
+
+@dataclass(frozen=True)
+class BlockArgs:
+    day: date
+    start: time
+    end: time
+    note: str | None
+
+
+def parse_block(text: str, today: date) -> BlockArgs:
+    """"18.12 13:00-14:00 lunch"."""
+    parts = text.strip().split(maxsplit=2)
+    if len(parts) < 2:
+        raise ValueError("usage: date start-end [note]")
+    start, end = parse_time_range(parts[1])
+    return BlockArgs(parse_date(parts[0], today), start, end, parts[2].strip() if len(parts) == 3 else None)
