@@ -1,0 +1,9 @@
+[Unit]
+Description=Nightly crm-bot database backup
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 Europe/Riga
+Persistent=true
+
+[Install]
+WantedBy=timers.target
