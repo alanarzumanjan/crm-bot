@@ -1,51 +1,58 @@
-# crm-bot
+crm-bot is a Telegram bot for booking appointments with a single master, such as a barber. Clients pick a service, a day and a time; the master gets a message for every booking. One bot and one database per business.
 
-Telegram-бот записи клиентов к мастеру: клиент выбирает услугу, день и время, мастер управляет записями в том же боте. Один бот и одна база на один бизнес.
+Status: the client booking flow works. Master commands, cancellation, rescheduling and reminders are next.
 
-Статус: шаг 2 из спецификации. Готовы каркас, схема базы, миграции и расчёт свободных окон. Бот пока отвечает только на `/start`.
+Stack: Python 3.13, aiogram 3, SQLAlchemy 2 (async) with asyncpg, Alembic, PostgreSQL 16, Docker Compose.
 
-## Стек
-
-Python 3.13, aiogram 3, SQLAlchemy 2 (async) + asyncpg, Alembic, PostgreSQL 16, Docker Compose.
-
-## Запуск
+Run it:
 
 ```bash
-cp .env.example .env      # заполнить BOT_TOKEN, ADMIN_ID, пароль базы
+cp .env.example .env    # set BOT_TOKEN, ADMIN_ID and the database password
 chmod 600 .env
 docker compose up -d --build
 docker compose logs -f bot
 ```
 
-При старте контейнер `bot` применяет миграции (`alembic upgrade head`) и запускает бота. Порт базы наружу не открыт.
+The bot container applies migrations on start, then starts polling. The database port is not exposed.
 
-## Схема
+Until the master commands exist, services and working hours are added with SQL:
 
-| Таблица | Назначение |
-|---|---|
-| `clients` | Telegram ID, имя, телефон, язык (lv, ru, en) |
-| `services` | услуга на трёх языках, длительность, цена |
-| `working_hours` | рабочий интервал на день недели (0 = понедельник) |
-| `day_off` | выходные и отпуск, диапазон дат |
-| `bookings` | запись: клиент, услуга, начало, конец, статус |
-| `reminders` | отправленные напоминания (24h, 2h), без дублей |
+```bash
+docker compose exec db psql -U crm_bot crm_bot
+```
 
-Две активные записи не могут пересекаться по времени. Это гарантирует сама база через exclusion constraint `no_overlap` на `tstzrange(starts_at, ends_at)`, поэтому одновременные запросы двух клиентов не создадут двойную запись. Время хранится в UTC.
+```sql
+INSERT INTO services (name_lv, name_ru, name_en, duration_min, price)
+VALUES ('Griezums', 'Стрижка', 'Haircut', 30, 15);
 
-Удаление клиента (`/delete_me`, GDPR) удаляет его записи и напоминания каскадом.
+-- weekday 0 is Monday; no row means a day off
+INSERT INTO working_hours VALUES (0, '10:00', '19:00'), (1, '10:00', '19:00');
+```
 
-## Свободные окна
+How booking works: /start, language, service, day, time, confirm, then the client shares a phone number once. Days and times come from `crm_bot/slots.py`, which takes working hours, days off, existing bookings and the service length, and returns start times on a 30-minute grid. Clients can book from one hour ahead up to 14 days ahead; both limits are in `.env`.
 
-`crm_bot/slots.py`, чистые функции без Telegram и базы:
+Two active bookings can never overlap. The check runs in code, and the database enforces it as well with the exclusion constraint `no_overlap` on `tstzrange(starts_at, ends_at)`. If two clients confirm the same time at once, the second one is told the time is taken and sees the days again. Times are stored in UTC and shown in Europe/Riga.
 
-- `free_slots(schedule, day, duration, busy, earliest)`: время начала, когда услуга помещается в рабочий день. Сетка от открытия с шагом `schedule.step` (по умолчанию 30 минут), услуга заканчивается до закрытия, не пересекается с записями и начинается не раньше `earliest`.
-- `days_with_slots(...)`: дни из ближайших N, где есть хотя бы одно окно.
+/delete_me removes the client together with their bookings and reminders. The master is told which upcoming bookings were dropped.
 
-Рабочие часы и выходные задаются в местном времени мастера, записи могут быть в UTC. Переход на летнее время учитывается.
+Texts are in `crm_bot/locales` (lv, ru, en). A new client gets their Telegram language if it is one of these, otherwise English.
 
-## Тесты
+Layout:
 
-Тесты схемы идут на настоящем PostgreSQL. Без `TEST_DATABASE_URL` они пропускаются. База при каждом запуске очищается, используй отдельную.
+```
+crm_bot/
+  slots.py        free slot calculation, no I/O
+  booking.py      booking rules on top of the database
+  repo.py         queries
+  handlers/       Telegram handlers
+  keyboards.py    inline keyboards and callback data
+  middleware.py   one DB session per update, loads the client
+  i18n.py         texts and formatting
+migrations/       Alembic, written by hand
+tests/
+```
+
+Tests. Slot, text and keyboard tests run anywhere. Database and flow tests need a disposable PostgreSQL and are skipped without `TEST_DATABASE_URL`; the database is wiped on every run.
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
@@ -54,12 +61,6 @@ docker run -d --name crm-test-db -e POSTGRES_PASSWORD=test -p 5433:5432 postgres
 TEST_DATABASE_URL=postgresql+asyncpg://postgres:test@localhost:5433/postgres pytest
 ```
 
-Проверяется: пересечения отклоняются, запись встык разрешена, отменённая запись освобождает время, неизвестный статус отклоняется, напоминание пишется один раз, удаление клиента чистит его данные, модели совпадают с миграциями, миграция откатывается и накатывается заново.
+The flow tests drive the dispatcher with a fake Telegram API, so the whole booking path is covered without a real bot.
 
-## Новая миграция
-
-```bash
-alembic revision -m "описание"
-```
-
-Миграции пишутся вручную, модели в `crm_bot/models.py` должны им соответствовать (это проверяет тест `test_models_match_migrations`).
+New migration: `alembic revision -m "message"`, then write it by hand. `test_models_match_migrations` fails if the models and migrations drift apart.
