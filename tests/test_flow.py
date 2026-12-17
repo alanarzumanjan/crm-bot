@@ -6,7 +6,7 @@ import pytest
 from aiogram.types import Contact
 from sqlalchemy import text
 
-from crm_bot import keyboards as kb
+from crm_bot import clock, keyboards as kb
 from tests.fake_telegram import ADMIN, CLIENT, RIGA, bot_env, command, message, press
 
 
@@ -109,3 +109,84 @@ async def test_delete_me_removes_data_and_tells_admin(env):
     assert api.sent[-1].chat_id == ADMIN.id
     assert api.sent[-1].text == "Anna deleted their data. Canceled: Mon 11.01 10:00"
     assert await conn.scalar(text("SELECT count(*) FROM clients")) == 0
+
+
+async def client_with_booking(conn) -> None:
+    await conn.execute(
+        text("INSERT INTO clients (telegram_id, name, phone, language) VALUES (100, 'Anna', '+371', 'en')")
+    )
+    await conn.execute(
+        text(
+            "INSERT INTO bookings (client_id, service_id, starts_at, ends_at) "
+            "VALUES (1, 1, :s, :e)"
+        ),
+        {"s": datetime(2027, 1, 11, 10, tzinfo=RIGA), "e": datetime(2027, 1, 11, 10, 30, tzinfo=RIGA)},
+    )
+    await conn.commit()
+
+
+async def test_my_bookings_and_cancel(env):
+    dp, bot, api, conn = env
+    await client_with_booking(conn)
+
+    await dp.feed_update(bot, press(kb.Menu(action="mine")))
+    assert api.texts()[-1] == "Your bookings:"
+    assert api.last_markup().inline_keyboard[0][0].text == "Mon 11.01 10:00, Haircut"
+
+    await dp.feed_update(bot, press(kb.Mine(id=1)))
+    assert api.texts()[-1] == "Haircut\nMon 11.01 at 10:00\n15 EUR"
+
+    await dp.feed_update(bot, press(kb.CancelAsk(id=1)))
+    assert api.texts()[-1] == "Cancel this booking?\nHaircut, Mon 11.01 at 10:00"
+
+    await dp.feed_update(bot, press(kb.CancelDo(id=1)))
+    assert api.texts()[-2].startswith("Booking canceled.")
+    assert api.sent[-1].chat_id == ADMIN.id
+    assert api.sent[-1].text == "Canceled by client: Haircut, Mon 11.01 at 10:00\nAnna, +371"
+    assert await conn.scalar(text("SELECT status FROM bookings")) == "canceled_by_client"
+
+    await dp.feed_update(bot, press(kb.Menu(action="mine")))
+    assert api.texts()[-1] == "You have no upcoming bookings."
+
+
+async def test_reschedule(env):
+    dp, bot, api, conn = env
+    await client_with_booking(conn)
+
+    await dp.feed_update(bot, press(kb.Move(id=1)))
+    assert api.texts()[-1] == "Haircut. Choose a day."
+    await dp.feed_update(bot, press(kb.MoveDay(id=1, day="20270112")))
+    assert api.texts()[-1] == "Haircut, Tue 12.01. Choose a time."
+
+    ts = kb.to_ts(datetime(2027, 1, 12, 11, tzinfo=RIGA))
+    await dp.feed_update(bot, press(kb.MoveSlot(id=1, ts=ts)))
+    assert api.texts()[-1] == "Move your booking?\nHaircut\nFrom: Mon 11.01 at 10:00\nTo: Tue 12.01 at 11:00"
+
+    await dp.feed_update(bot, press(kb.MoveDo(id=1, ts=ts)))
+    assert api.texts()[-2] == "Booking moved: Haircut, Tue 12.01 at 11:00."
+    assert api.sent[-1].text == "Moved by client: Haircut, from Mon 11.01 10:00 to Tue 12.01 11:00\nAnna, +371"
+    rows = (await conn.execute(text("SELECT status FROM bookings ORDER BY id"))).scalars().all()
+    assert rows == ["canceled_by_client", "active"]
+
+
+async def test_too_late_to_cancel(env, monkeypatch):
+    dp, bot, api, conn = env
+    await client_with_booking(conn)
+    monkeypatch.setattr(clock, "now", lambda: datetime(2027, 1, 11, 9, tzinfo=RIGA))
+    await dp.feed_update(bot, press(kb.CancelAsk(id=1)))
+    assert api.texts()[-1].startswith("Less than 2 hours are left")
+    await dp.feed_update(bot, press(kb.CancelDo(id=1)))
+    assert await conn.scalar(text("SELECT status FROM bookings")) == "active"
+
+
+async def test_cannot_touch_someone_elses_booking(env):
+    dp, bot, api, conn = env
+    await conn.execute(text("INSERT INTO clients (telegram_id) VALUES (555)"))
+    await conn.execute(
+        text("INSERT INTO bookings (client_id, service_id, starts_at, ends_at) VALUES (1, 1, :s, :e)"),
+        {"s": datetime(2027, 1, 11, 10, tzinfo=RIGA), "e": datetime(2027, 1, 11, 10, 30, tzinfo=RIGA)},
+    )
+    await conn.commit()
+    await dp.feed_update(bot, press(kb.CancelDo(id=1)))
+    assert api.texts()[-1] == "This booking is no longer active."
+    assert await conn.scalar(text("SELECT status FROM bookings")) == "active"

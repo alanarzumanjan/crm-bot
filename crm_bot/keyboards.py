@@ -21,7 +21,7 @@ class Lang(CallbackData, prefix="lang"):
 
 
 class Menu(CallbackData, prefix="menu"):
-    action: str  # book, language
+    action: str  # book, mine, language
 
 
 class Svc(CallbackData, prefix="svc"):
@@ -45,6 +45,37 @@ class Confirm(CallbackData, prefix="ok"):
 
 class Delete(CallbackData, prefix="del"):
     confirm: bool
+
+
+class Mine(CallbackData, prefix="bk"):
+    id: int
+
+
+class CancelAsk(CallbackData, prefix="bkc"):
+    id: int
+
+
+class CancelDo(CallbackData, prefix="bkx"):
+    id: int
+
+
+class Move(CallbackData, prefix="mv"):
+    id: int
+
+
+class MoveDay(CallbackData, prefix="mvd"):
+    id: int
+    day: str
+
+
+class MoveSlot(CallbackData, prefix="mvs"):
+    id: int
+    ts: int
+
+
+class MoveDo(CallbackData, prefix="mvx"):
+    id: int
+    ts: int
 
 
 def day_key(day: date) -> str:
@@ -74,6 +105,7 @@ def languages() -> InlineKeyboardMarkup:
 def menu(lang: str) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     kb.button(text=t(lang, "btn_book"), callback_data=Menu(action="book"))
+    kb.button(text=t(lang, "btn_my_bookings"), callback_data=Menu(action="mine"))
     kb.button(text=t(lang, "btn_language"), callback_data=Menu(action="language"))
     kb.adjust(1)
     return kb.as_markup()
@@ -125,6 +157,59 @@ def delete(lang: str) -> InlineKeyboardMarkup:
     kb.button(text=t(lang, "btn_delete"), callback_data=Delete(confirm=True))
     kb.button(text=t(lang, "btn_cancel"), callback_data=Delete(confirm=False))
     kb.adjust(2)
+    return kb.as_markup()
+
+
+def my_bookings(lang: str, items: list[tuple[int, str]]) -> InlineKeyboardMarkup:
+    """items: (booking id, button label)."""
+    kb = InlineKeyboardBuilder()
+    for booking_id, label in items:
+        kb.button(text=label, callback_data=Mine(id=booking_id))
+    kb.adjust(1)
+    kb.row(back_button(lang, Menu(action="start")))
+    return kb.as_markup()
+
+
+def booking_actions(lang: str, booking_id: int) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    kb.button(text=t(lang, "btn_reschedule"), callback_data=Move(id=booking_id))
+    kb.button(text=t(lang, "btn_cancel_booking"), callback_data=CancelAsk(id=booking_id))
+    kb.adjust(2)
+    kb.row(back_button(lang, Menu(action="mine")))
+    return kb.as_markup()
+
+
+def cancel_booking(lang: str, booking_id: int) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    kb.button(text=t(lang, "btn_yes_cancel"), callback_data=CancelDo(id=booking_id))
+    kb.button(text=t(lang, "btn_back"), callback_data=Mine(id=booking_id))
+    kb.adjust(1)
+    return kb.as_markup()
+
+
+def move_days(lang: str, booking_id: int, items: list[date]) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    for d in items:
+        kb.button(text=fmt_date(lang, d), callback_data=MoveDay(id=booking_id, day=day_key(d)))
+    kb.adjust(3)
+    kb.row(back_button(lang, Mine(id=booking_id)))
+    return kb.as_markup()
+
+
+def move_times(lang: str, booking_id: int, items: list[datetime]) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    for moment in items:
+        kb.button(text=fmt_time(moment), callback_data=MoveSlot(id=booking_id, ts=to_ts(moment)))
+    kb.adjust(4)
+    kb.row(back_button(lang, Move(id=booking_id)))
+    return kb.as_markup()
+
+
+def move_confirm(lang: str, booking_id: int, ts: int, day: date) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    kb.button(text=t(lang, "btn_confirm"), callback_data=MoveDo(id=booking_id, ts=ts))
+    kb.button(text=t(lang, "btn_back"), callback_data=MoveDay(id=booking_id, day=day_key(day)))
+    kb.adjust(1)
     return kb.as_markup()
 
 

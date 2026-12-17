@@ -10,10 +10,10 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message, ReplyKey
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from crm_bot import booking, clock, keyboards as kb, repo
-from crm_bot.booking import Rules, SlotUnavailable
+from crm_bot.booking import BookingNotFound, Rules, SlotUnavailable, TooLate
 from crm_bot.config import Settings
 from crm_bot.i18n import TEXTS, fmt_date, fmt_price, fmt_time, t
-from crm_bot.models import LANGUAGES, Client
+from crm_bot.models import LANGUAGES, Booking, Client, Service
 
 log = logging.getLogger(__name__)
 
@@ -264,12 +264,203 @@ async def delete_confirmed(
         await notify_admin(bot, settings, f"{name} deleted their data. Canceled: {when}")
 
 
+
+async def main_menu(callback: CallbackQuery, lang: str) -> None:
+    await edit(callback, t(lang, "menu"), kb.menu(lang))
+    await callback.answer()
+
+
+def when(lang: str, b: Booking, rules: Rules) -> dict:
+    local = b.starts_at.astimezone(rules.tz)
+    return {"date": fmt_date(lang, local), "time": fmt_time(local)}
+
+
+def notice_hours(rules: Rules) -> str:
+    return f"{rules.notice.total_seconds() / 3600:g}"
+
+
+def client_line(c: Client) -> str:
+    return ", ".join(filter(None, [c.name or "no name", c.phone]))
+
+
+async def my_bookings(
+    callback: CallbackQuery, session: AsyncSession, rules: Rules, client: Client, lang: str
+) -> None:
+    await callback.answer()
+    items = await repo.upcoming_bookings(session, client.id, clock.now())
+    if not items:
+        await edit(callback, t(lang, "no_bookings"), kb.menu(lang))
+        return
+    labels = []
+    for b in items:
+        service = await repo.get_service(session, b.service_id)
+        labels.append((b.id, t(lang, "booking_button", service=service.name(lang), **when(lang, b, rules))))
+    await edit(callback, t(lang, "my_bookings"), kb.my_bookings(lang, labels))
+
+
+async def own_booking(
+    callback: CallbackQuery, session: AsyncSession, client: Client, lang: str, booking_id: int,
+    check_notice: Rules | None = None,
+) -> tuple[Booking, Client, Service] | None:
+    """The client's active booking, or None after telling them why not."""
+    try:
+        found = await booking.client_booking(session, client.id, booking_id, clock.now())
+    except BookingNotFound:
+        await edit(callback, t(lang, "booking_gone"), kb.menu(lang))
+        return None
+    if check_notice and found[0].starts_at - clock.now() < check_notice.notice:
+        await edit(callback, t(lang, "too_late", hours=notice_hours(check_notice)), kb.menu(lang))
+        return None
+    return found
+
+
+async def booking_details(
+    callback: CallbackQuery, callback_data: kb.Mine, session: AsyncSession, rules: Rules,
+    client: Client, lang: str, settings: Settings,
+) -> None:
+    await callback.answer()
+    found = await own_booking(callback, session, client, lang, callback_data.id)
+    if found:
+        b, _, service = found
+        text = t(lang, "booking_details", service=service.name(lang),
+                 price=fmt_price(service.price, settings.currency), **when(lang, b, rules))
+        await edit(callback, text, kb.booking_actions(lang, b.id))
+
+
+async def cancel_ask(
+    callback: CallbackQuery, callback_data: kb.CancelAsk, session: AsyncSession, rules: Rules,
+    client: Client, lang: str,
+) -> None:
+    await callback.answer()
+    found = await own_booking(callback, session, client, lang, callback_data.id, rules)
+    if found:
+        b, _, service = found
+        text = t(lang, "cancel_confirm", service=service.name(lang), **when(lang, b, rules))
+        await edit(callback, text, kb.cancel_booking(lang, b.id))
+
+
+async def cancel_do(
+    callback: CallbackQuery, callback_data: kb.CancelDo, session: AsyncSession, rules: Rules,
+    client: Client, lang: str, settings: Settings, bot: Bot,
+) -> None:
+    await callback.answer()
+    try:
+        b, c, service = await booking.client_cancel(session, rules, client.id, callback_data.id, clock.now())
+    except BookingNotFound:
+        await edit(callback, t(lang, "booking_gone"), kb.menu(lang))
+        return
+    except TooLate:
+        await edit(callback, t(lang, "too_late", hours=notice_hours(rules)), kb.menu(lang))
+        return
+    await session.commit()
+    await edit(callback, f"{t(lang, 'canceled')}\n\n{t(lang, 'menu')}", kb.menu(lang))
+    en = when("en", b, rules)
+    await notify_admin(
+        bot, settings,
+        f"Canceled by client: {service.name_en}, {en['date']} at {en['time']}\n{client_line(c)}",
+    )
+
+
+async def move(
+    callback: CallbackQuery, callback_data: kb.Move, session: AsyncSession, rules: Rules,
+    client: Client, lang: str, prefix: str = "",
+) -> None:
+    await callback.answer()
+    found = await own_booking(callback, session, client, lang, callback_data.id, rules)
+    if not found:
+        return
+    b, _, service = found
+    try:
+        days = await booking.available_days(session, rules, service.id, clock.now(), exclude_id=b.id)
+    except SlotUnavailable:
+        days = []
+    text = t(lang, "choose_day", service=service.name(lang)) if days else t(lang, "no_days", days=rules.horizon_days)
+    await edit(callback, prefix + text, kb.move_days(lang, b.id, days))
+
+
+async def move_day(
+    callback: CallbackQuery, callback_data: kb.MoveDay, session: AsyncSession, rules: Rules,
+    client: Client, lang: str,
+) -> None:
+    found = await own_booking(callback, session, client, lang, callback_data.id, rules)
+    if not found:
+        await callback.answer()
+        return
+    b, _, service = found
+    day = kb.parse_day(callback_data.day)
+    try:
+        slots = await booking.available_times(session, rules, service.id, day, clock.now(), exclude_id=b.id)
+    except SlotUnavailable:
+        slots = []
+    if not slots:
+        await move(callback, kb.Move(id=b.id), session, rules, client, lang, t(lang, "slot_taken") + "\n\n")
+        return
+    await callback.answer()
+    text = t(lang, "choose_time", service=service.name(lang), date=fmt_date(lang, day))
+    await edit(callback, text, kb.move_times(lang, b.id, slots))
+
+
+async def move_slot(
+    callback: CallbackQuery, callback_data: kb.MoveSlot, session: AsyncSession, rules: Rules,
+    client: Client, lang: str,
+) -> None:
+    await callback.answer()
+    found = await own_booking(callback, session, client, lang, callback_data.id, rules)
+    if not found:
+        return
+    b, _, service = found
+    old = when(lang, b, rules)
+    new_local = kb.from_ts(callback_data.ts).astimezone(rules.tz)
+    text = t(lang, "move_confirm", service=service.name(lang), old_date=old["date"], old_time=old["time"],
+             date=fmt_date(lang, new_local), time=fmt_time(new_local))
+    await edit(callback, text, kb.move_confirm(lang, b.id, callback_data.ts, new_local.date()))
+
+
+async def move_do(
+    callback: CallbackQuery, callback_data: kb.MoveDo, session: AsyncSession, rules: Rules,
+    client: Client, lang: str, settings: Settings, bot: Bot,
+) -> None:
+    try:
+        old, new, service = await booking.reschedule(
+            session, rules, client, callback_data.id, kb.from_ts(callback_data.ts), clock.now()
+        )
+    except SlotUnavailable:
+        await move(callback, kb.Move(id=callback_data.id), session, rules, client, lang,
+                   t(lang, "slot_taken") + "\n\n")
+        return
+    except BookingNotFound:
+        await callback.answer()
+        await edit(callback, t(lang, "booking_gone"), kb.menu(lang))
+        return
+    except TooLate:
+        await callback.answer()
+        await edit(callback, t(lang, "too_late", hours=notice_hours(rules)), kb.menu(lang))
+        return
+    await session.commit()
+    await callback.answer()
+    await edit(callback, t(lang, "moved", service=service.name(lang), **when(lang, new, rules)), kb.menu(lang))
+    was, now_ = when("en", old, rules), when("en", new, rules)
+    await notify_admin(
+        bot, settings,
+        f"Moved by client: {service.name_en}, from {was['date']} {was['time']} "
+        f"to {now_['date']} {now_['time']}\n{client_line(client)}",
+    )
+
 def build_router() -> Router:
     r = Router(name="client")
     r.message.register(start, CommandStart())
     r.callback_query.register(choose_language, kb.Lang.filter())
     r.callback_query.register(language_menu, kb.Menu.filter(F.action == "language"))
     r.callback_query.register(show_services, kb.Menu.filter(F.action == "book"))
+    r.callback_query.register(main_menu, kb.Menu.filter(F.action == "start"))
+    r.callback_query.register(my_bookings, kb.Menu.filter(F.action == "mine"))
+    r.callback_query.register(booking_details, kb.Mine.filter())
+    r.callback_query.register(cancel_ask, kb.CancelAsk.filter())
+    r.callback_query.register(cancel_do, kb.CancelDo.filter())
+    r.callback_query.register(move, kb.Move.filter())
+    r.callback_query.register(move_day, kb.MoveDay.filter())
+    r.callback_query.register(move_slot, kb.MoveSlot.filter())
+    r.callback_query.register(move_do, kb.MoveDo.filter())
     r.callback_query.register(choose_service, kb.Svc.filter())
     r.callback_query.register(choose_day, kb.Day.filter())
     r.callback_query.register(choose_time, kb.Slot.filter())
