@@ -9,12 +9,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from crm_bot import repo
 from crm_bot.config import Settings
-from crm_bot.models import Booking, Client, Service
+from crm_bot.models import ACTIVE, Booking, Client, Service
 from crm_bot.slots import Schedule, days_with_slots, free_slots
 
 
 class SlotUnavailable(Exception):
     """The service or time can no longer be booked."""
+
+
+class BookingNotFound(Exception):
+    """No active upcoming booking with this id."""
 
 
 @dataclass(frozen=True)
@@ -123,3 +127,18 @@ async def book(
             raise SlotUnavailable from e
         raise
     return booking, service
+
+
+async def cancel(
+    session: AsyncSession, booking_id: int, status: str, now: datetime
+) -> tuple[Booking, Client, Service]:
+    """Marks an active upcoming booking as canceled with `status`."""
+    found = await repo.get_booking(session, booking_id)
+    if found is None:
+        raise BookingNotFound
+    booking, client, service = found
+    if booking.status != ACTIVE or booking.starts_at <= now:
+        raise BookingNotFound
+    booking.status = status
+    await session.flush()
+    return booking, client, service

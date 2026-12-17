@@ -22,5 +22,14 @@
   "btn_delete": "Dzēst",
   "btn_cancel": "Atcelt",
   "deleted": "Jūsu dati ir dzēsti.",
-  "weekdays": ["P", "O", "T", "C", "Pk", "S", "Sv"]
+  "canceled_by_master": "Meistars atcēla jūsu pierakstu: {service}, {date} plkst. {time}. Lai pierakstītos uz citu laiku, nosūtiet /start.",
+  "weekdays": [
+    "P",
+    "O",
+    "T",
+    "C",
+    "Pk",
+    "S",
+    "Sv"
+  ]
 }

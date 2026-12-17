@@ -70,3 +70,74 @@ async def upcoming_bookings(session: AsyncSession, client_id: int, now: datetime
         .order_by(Booking.starts_at)
     )
     return list(result)
+
+
+async def bookings_between(
+    session: AsyncSession, start: datetime, end: datetime
+) -> list[tuple[Booking, Client, Service]]:
+    """Active bookings starting in [start, end), with client and service."""
+    rows = await session.execute(
+        select(Booking, Client, Service)
+        .join(Client, Booking.client_id == Client.id)
+        .join(Service, Booking.service_id == Service.id)
+        .where(Booking.status == ACTIVE, Booking.starts_at >= start, Booking.starts_at < end)
+        .order_by(Booking.starts_at)
+    )
+    return [tuple(r) for r in rows]
+
+
+async def get_booking(session: AsyncSession, booking_id: int) -> tuple[Booking, Client, Service] | None:
+    row = (
+        await session.execute(
+            select(Booking, Client, Service)
+            .join(Client, Booking.client_id == Client.id)
+            .join(Service, Booking.service_id == Service.id)
+            .where(Booking.id == booking_id)
+        )
+    ).first()
+    return tuple(row) if row else None
+
+
+async def set_working_hours(session: AsyncSession, weekday: int, start, end) -> None:
+    stmt = insert(WorkingHours).values(weekday=weekday, start_time=start, end_time=end)
+    await session.execute(
+        stmt.on_conflict_do_update(
+            index_elements=[WorkingHours.weekday],
+            set_={"start_time": stmt.excluded.start_time, "end_time": stmt.excluded.end_time},
+        )
+    )
+
+
+async def close_weekday(session: AsyncSession, weekday: int) -> None:
+    await session.execute(delete(WorkingHours).where(WorkingHours.weekday == weekday))
+
+
+async def add_day_off(session: AsyncSession, date_from: date, date_to: date, note: str | None) -> DayOff:
+    day_off = DayOff(date_from=date_from, date_to=date_to, note=note)
+    session.add(day_off)
+    await session.flush()
+    return day_off
+
+
+async def list_days_off(session: AsyncSession, since: date) -> list[DayOff]:
+    result = await session.scalars(
+        select(DayOff).where(DayOff.date_to >= since).order_by(DayOff.date_from)
+    )
+    return list(result)
+
+
+async def delete_day_off(session: AsyncSession, day_off_id: int) -> bool:
+    result = await session.execute(delete(DayOff).where(DayOff.id == day_off_id))
+    return result.rowcount > 0
+
+
+async def all_services(session: AsyncSession) -> list[Service]:
+    result = await session.scalars(select(Service).order_by(Service.id))
+    return list(result)
+
+
+async def add_service(session: AsyncSession, **fields) -> Service:
+    service = Service(**fields)
+    session.add(service)
+    await session.flush()
+    return service

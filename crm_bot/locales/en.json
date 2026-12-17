@@ -22,5 +22,14 @@
   "btn_delete": "Delete",
   "btn_cancel": "Cancel",
   "deleted": "Your data has been deleted.",
-  "weekdays": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+  "canceled_by_master": "The master canceled your booking: {service}, {date} at {time}. Send /start to book another time.",
+  "weekdays": [
+    "Mon",
+    "Tue",
+    "Wed",
+    "Thu",
+    "Fri",
+    "Sat",
+    "Sun"
+  ]
 }
