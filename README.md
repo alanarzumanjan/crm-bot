@@ -1,6 +1,6 @@
 crm-bot is a Telegram bot for booking appointments with a single master, such as a barber. Clients pick a service, a day and a time; the master gets a message for every booking. One bot and one database per business.
 
-Status: client booking and master commands work. Cancellation and rescheduling by the client, and reminders, are next.
+Status: the MVP is feature complete: booking, cancellation and rescheduling by the client, reminders, master commands. Next is a test week on the VPS.
 
 Stack: Python 3.13, aiogram 3, SQLAlchemy 2 (async) with asyncpg, Alembic, PostgreSQL 16, Docker Compose.
 
@@ -40,6 +40,10 @@ How booking works: /start, language, service, day, time, confirm, then the clien
 
 Two active bookings can never overlap. The check runs in code, and the database enforces it as well with the exclusion constraint `no_overlap` on `tstzrange(starts_at, ends_at)`. If two clients confirm the same time at once, the second one is told the time is taken and sees the days again. Times are stored in UTC and shown in Europe/Riga.
 
+My bookings lets a client cancel or reschedule until 2 hours before the visit (`CANCEL_NOTICE_MINUTES`). Rescheduling cancels the old booking and books the new time in one transaction: if the new time is taken, the old booking stays. The master gets a message either way.
+
+Reminders go out 24 hours and 2 hours before a visit, in the client's language. A loop next to the poller checks every minute. A reminder is recorded before it is sent, so a restart never sends it twice. Reminders the client does not need are skipped: a booking made 5 hours ahead gets only the 2-hour one.
+
 /delete_me removes the client together with their bookings and reminders. The master is told which upcoming bookings were dropped.
 
 Texts are in `crm_bot/locales` (lv, ru, en). A new client gets their Telegram language if it is one of these, otherwise English.
@@ -49,6 +53,7 @@ Layout:
 ```
 crm_bot/
   slots.py        free slot calculation, no I/O
+  reminders.py    reminder rules and the sending loop
   booking.py      booking rules on top of the database
   repo.py         queries
   handlers/       Telegram handlers, admin and client
