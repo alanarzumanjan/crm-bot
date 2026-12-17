@@ -1,6 +1,6 @@
 crm-bot is a Telegram bot for booking appointments with a single master, such as a barber. Clients pick a service, a day and a time; the master gets a message for every booking. One bot and one database per business.
 
-Status: MVP plus master tools (button menu, manual bookings, blocked time, breaks). Running on the VPS for a test week.
+Status: MVP plus master tools (button menu, manual bookings, blocked time, breaks), a per-client booking limit and nightly backups. Running on the VPS for a test week.
 
 Stack: Python 3.13, aiogram 3, SQLAlchemy 2 (async) with asyncpg, Alembic, PostgreSQL 16, Docker Compose.
 
@@ -40,6 +40,8 @@ Contacts for clients come from `.env`: `BUSINESS_NAME`, `BUSINESS_ADDRESS`, `BUS
 
 How booking works: /start, language, service, day, time, confirm, then the client shares a phone number once. Days and times come from `crm_bot/slots.py`, which takes working hours, days off, existing bookings and the service length, and returns start times on a 30-minute grid. Clients can book from one hour ahead up to 14 days ahead; both limits are in `.env`.
 
+A client can hold at most `MAX_ACTIVE_BOOKINGS` upcoming bookings (2 by default, 0 for no limit). The limit does not apply to bookings the master makes.
+
 Two active bookings can never overlap. The check runs in code, and the database enforces it as well with the exclusion constraint `no_overlap` on `tstzrange(starts_at, ends_at)`. If two clients confirm the same time at once, the second one is told the time is taken and sees the days again. Times are stored in UTC and shown in Europe/Riga.
 
 My bookings lets a client cancel or reschedule until 2 hours before the visit (`CANCEL_NOTICE_MINUTES`). Rescheduling cancels the old booking and books the new time in one transaction: if the new time is taken, the old booking stays. The master gets a message either way.
@@ -66,6 +68,18 @@ crm_bot/
 migrations/       Alembic, written by hand
 tests/
 ```
+
+Backups. `scripts/backup.sh` dumps the database into `backups/` (mode 600, kept 14 days) and messages every master if it fails. On the server it runs nightly at 03:30 from a systemd timer:
+
+```bash
+sudo cp deploy/crm-backup.service deploy/crm-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now crm-backup.timer
+sudo systemctl start crm-backup && journalctl -u crm-backup -n 5
+```
+
+A backup on the same server does not survive losing the server, so copy them off it now and then from your own machine with `scripts/pull-backups.sh` (rsync over ssh). To restore: `scripts/restore.sh backups/crm-YYYY-MM-DD_HHMM.dump`; it asks for confirmation, stops the bot and replaces all data.
+
+Docker logs are capped at 3 files of 10 MB per container.
 
 Tests. Slot, text and keyboard tests run anywhere. Database and flow tests need a disposable PostgreSQL and are skipped without `TEST_DATABASE_URL`; the database is wiped on every run.
 
