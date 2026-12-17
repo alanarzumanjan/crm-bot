@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from crm_bot import repo
 from crm_bot.config import Settings
-from crm_bot.models import ACTIVE, Booking, Client, Service
+from crm_bot.models import ACTIVE, CANCELED_BY_CLIENT, Booking, Client, Service
 from crm_bot.slots import Schedule, days_with_slots, free_slots
 
 
@@ -21,12 +21,17 @@ class BookingNotFound(Exception):
     """No active upcoming booking with this id."""
 
 
+class TooLate(Exception):
+    """Less than the notice period is left before the visit."""
+
+
 @dataclass(frozen=True)
 class Rules:
     tz: ZoneInfo
     horizon_days: int
     lead: timedelta
     step: timedelta
+    notice: timedelta = timedelta(hours=2)
 
     @classmethod
     def from_settings(cls, s: Settings) -> "Rules":
@@ -35,6 +40,7 @@ class Rules:
             horizon_days=s.booking_days,
             lead=timedelta(minutes=s.min_lead_minutes),
             step=timedelta(minutes=s.slot_step_minutes),
+            notice=timedelta(minutes=s.cancel_notice_minutes),
         )
 
     def today(self, now: datetime) -> date:
@@ -63,7 +69,7 @@ async def _active_service(session: AsyncSession, service_id: int) -> Service:
 
 
 async def available_days(
-    session: AsyncSession, rules: Rules, service_id: int, now: datetime
+    session: AsyncSession, rules: Rules, service_id: int, now: datetime, exclude_id: int | None = None
 ) -> list[date]:
     service = await _active_service(session, service_id)
     first = rules.today(now)
@@ -74,13 +80,18 @@ async def available_days(
         first,
         rules.horizon_days,
         timedelta(minutes=service.duration_min),
-        await repo.busy_intervals(session, start, end),
+        await repo.busy_intervals(session, start, end, exclude_id),
         now + rules.lead,
     )
 
 
 async def available_times(
-    session: AsyncSession, rules: Rules, service_id: int, day: date, now: datetime
+    session: AsyncSession,
+    rules: Rules,
+    service_id: int,
+    day: date,
+    now: datetime,
+    exclude_id: int | None = None,
 ) -> list[datetime]:
     service = await _active_service(session, service_id)
     if not rules.today(now) <= day < rules.today(now) + timedelta(days=rules.horizon_days):
@@ -90,7 +101,7 @@ async def available_times(
         await _schedule(session, rules, now),
         day,
         timedelta(minutes=service.duration_min),
-        await repo.busy_intervals(session, start, end),
+        await repo.busy_intervals(session, start, end, exclude_id),
         now + rules.lead,
     )
 
@@ -142,3 +153,43 @@ async def cancel(
     booking.status = status
     await session.flush()
     return booking, client, service
+
+
+async def client_booking(
+    session: AsyncSession, client_id: int, booking_id: int, now: datetime
+) -> tuple[Booking, Client, Service]:
+    """An active upcoming booking that belongs to the client."""
+    found = await repo.get_booking(session, booking_id)
+    if found is None:
+        raise BookingNotFound
+    b = found[0]
+    if b.client_id != client_id or b.status != ACTIVE or b.starts_at <= now:
+        raise BookingNotFound
+    return found
+
+
+async def client_cancel(
+    session: AsyncSession, rules: Rules, client_id: int, booking_id: int, now: datetime
+) -> tuple[Booking, Client, Service]:
+    found = await client_booking(session, client_id, booking_id, now)
+    if found[0].starts_at - now < rules.notice:
+        raise TooLate
+    found[0].status = CANCELED_BY_CLIENT
+    await session.flush()
+    return found
+
+
+async def reschedule(
+    session: AsyncSession,
+    rules: Rules,
+    client: Client,
+    booking_id: int,
+    new_start: datetime,
+    now: datetime,
+) -> tuple[Booking, Booking, Service]:
+    """Cancels the old booking and books the new time in one step. If the new
+    time is taken, nothing changes and SlotUnavailable is raised."""
+    async with session.begin_nested():
+        old, _, _ = await client_cancel(session, rules, client.id, booking_id, now)
+        new, service = await book(session, rules, client, old.service_id, new_start, now)
+    return old, new, service

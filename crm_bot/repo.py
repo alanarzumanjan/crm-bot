@@ -1,12 +1,12 @@
 """Database queries. Callers own the session and the transaction."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from crm_bot.models import ACTIVE, LANGUAGES, Booking, Client, DayOff, Service, WorkingHours
+from crm_bot.models import ACTIVE, LANGUAGES, Booking, Client, DayOff, Reminder, Service, WorkingHours
 from crm_bot.slots import Interval
 
 
@@ -52,14 +52,19 @@ async def days_off(session: AsyncSession, since: date) -> list[tuple[date, date]
     return [(r.date_from, r.date_to) for r in rows]
 
 
-async def busy_intervals(session: AsyncSession, start: datetime, end: datetime) -> list[Interval]:
-    rows = await session.execute(
-        select(Booking.starts_at, Booking.ends_at).where(
-            Booking.status == ACTIVE,
-            Booking.starts_at < end,
-            Booking.ends_at > start,
-        )
+async def busy_intervals(
+    session: AsyncSession, start: datetime, end: datetime, exclude_id: int | None = None
+) -> list[Interval]:
+    """Active bookings overlapping [start, end). `exclude_id` leaves out the
+    booking being rescheduled, so its own time is not shown as busy."""
+    query = select(Booking.starts_at, Booking.ends_at).where(
+        Booking.status == ACTIVE,
+        Booking.starts_at < end,
+        Booking.ends_at > start,
     )
+    if exclude_id is not None:
+        query = query.where(Booking.id != exclude_id)
+    rows = await session.execute(query)
     return [(s, e) for s, e in rows]
 
 
@@ -141,3 +146,39 @@ async def add_service(session: AsyncSession, **fields) -> Service:
     session.add(service)
     await session.flush()
     return service
+
+
+async def reminder_candidates(
+    session: AsyncSession, now: datetime, horizon: timedelta
+) -> tuple[list[tuple[int, datetime, datetime]], set[tuple[int, str]]]:
+    """Active bookings starting in (now, now + horizon] as (id, starts_at,
+    created_at), and the reminders already sent for them."""
+    rows = (
+        await session.execute(
+            select(Booking.id, Booking.starts_at, Booking.created_at).where(
+                Booking.status == ACTIVE,
+                Booking.starts_at > now,
+                Booking.starts_at <= now + horizon,
+            )
+        )
+    ).all()
+    ids = [r[0] for r in rows]
+    sent = set()
+    if ids:
+        sent = set(
+            (await session.execute(
+                select(Reminder.booking_id, Reminder.kind).where(Reminder.booking_id.in_(ids))
+            )).all()
+        )
+    return [tuple(r) for r in rows], sent
+
+
+async def claim_reminder(session: AsyncSession, booking_id: int, kind: str) -> bool:
+    """Records a reminder as sent. False if it already was."""
+    claimed = await session.scalar(
+        insert(Reminder)
+        .values(booking_id=booking_id, kind=kind)
+        .on_conflict_do_nothing()
+        .returning(Reminder.booking_id)
+    )
+    return claimed is not None

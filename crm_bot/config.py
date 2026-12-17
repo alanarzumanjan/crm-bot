@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     # the earliest booking is this many minutes from now
     min_lead_minutes: int = Field(default=60, ge=0)
     slot_step_minutes: int = Field(default=30, ge=5)
+    # clients can cancel or reschedule until this many minutes before the visit
+    cancel_notice_minutes: int = Field(default=120, ge=0)
 
     @property
     def tz(self) -> ZoneInfo:

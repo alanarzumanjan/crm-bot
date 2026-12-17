@@ -6,7 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from crm_bot import booking, repo
-from crm_bot.booking import Rules, SlotUnavailable
+from crm_bot.booking import BookingNotFound, Rules, SlotUnavailable, TooLate
 
 RIGA = ZoneInfo("Europe/Riga")
 RULES = Rules(tz=RIGA, horizon_days=7, lead=timedelta(hours=1), step=timedelta(minutes=30))
@@ -127,3 +127,41 @@ async def test_new_client_takes_supported_telegram_language(session):
     await session.refresh(other)
     assert ru.language == "ru"
     assert other.language == "en"
+
+
+async def test_client_cancel(session):
+    owner, stranger = await client(session, 1), await client(session, 2)
+    created, _ = await booking.book(session, RULES, owner, 1, at(MONDAY, 10), NOW)
+
+    with pytest.raises(BookingNotFound):
+        await booking.client_cancel(session, RULES, stranger.id, created.id, NOW)
+    with pytest.raises(TooLate):
+        await booking.client_cancel(session, RULES, owner.id, created.id, at(MONDAY, 8, 30))
+
+    await booking.client_cancel(session, RULES, owner.id, created.id, NOW)
+    assert created.status == "canceled_by_client"
+    with pytest.raises(BookingNotFound):
+        await booking.client_cancel(session, RULES, owner.id, created.id, NOW)
+
+
+async def test_reschedule_moves_the_booking(session):
+    c = await client(session)
+    old, _ = await booking.book(session, RULES, c, 2, at(MONDAY, 10), NOW)  # 60 min
+    # 10:30 overlaps the old booking itself, which must not block the move
+    times = await booking.available_times(session, RULES, 2, MONDAY, NOW, exclude_id=old.id)
+    assert at(MONDAY, 10, 30) in times
+
+    _, new, _ = await booking.reschedule(session, RULES, c, old.id, at(MONDAY, 10, 30), NOW)
+    assert old.status == "canceled_by_client"
+    assert new.starts_at == at(MONDAY, 10, 30) and new.status == "active"
+
+
+async def test_reschedule_to_taken_time_keeps_old_booking(session):
+    c, other = await client(session, 1), await client(session, 2)
+    old, _ = await booking.book(session, RULES, c, 1, at(MONDAY, 10), NOW)
+    await booking.book(session, RULES, other, 1, at(MONDAY, 11), NOW)
+    with pytest.raises(SlotUnavailable):
+        await booking.reschedule(session, RULES, c, old.id, at(MONDAY, 11), NOW)
+    await session.refresh(old)
+    assert old.status == "active"
+    assert await session.scalar(text("SELECT count(*) FROM bookings WHERE status = 'active'")) == 2
