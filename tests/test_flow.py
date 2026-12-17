@@ -232,3 +232,35 @@ async def test_limit_is_explained_before_booking(env_limit_one):
     await client_with_booking(conn)
     await dp.feed_update(bot, press(kb.Menu(action="book")))
     assert api.texts()[-1].startswith("You have reached the limit of upcoming bookings (1).")
+
+
+async def test_privacy_names_the_business(migrated, conn, monkeypatch):
+    async for dp, bot, api in bot_env(conn, monkeypatch, business_name="Barber Jānis", business_phone="+37120000001"):
+        await dp.feed_update(bot, command("/start"))
+        await dp.feed_update(bot, press(kb.Lang(code="lv")))
+        assert "/privacy" in api.texts()[-1]
+        await dp.feed_update(bot, command("/privacy"))
+        assert api.texts()[-1].startswith("Kas glabā jūsu datus: Barber Jānis, +37120000001.")
+
+
+async def test_privacy_without_business_name(migrated, conn, monkeypatch):
+    async for dp, bot, api in bot_env(conn, monkeypatch):
+        await dp.feed_update(bot, command("/start"))
+        await dp.feed_update(bot, press(kb.Lang(code="en")))
+        await dp.feed_update(bot, command("/privacy"))
+        assert api.texts()[-1].startswith("Who keeps your data: the master of this bot.")
+
+
+async def test_commands_work_while_waiting_for_contact(env):
+    dp, bot, api, conn = env
+    ts = kb.to_ts(datetime(2027, 1, 11, 10, tzinfo=RIGA))
+    await dp.feed_update(bot, command("/start"))
+    await dp.feed_update(bot, press(kb.Lang(code="en")))
+    await dp.feed_update(bot, press(kb.Svc(id=1)))
+    await dp.feed_update(bot, press(kb.Day(svc=1, day="20270111")))
+    await dp.feed_update(bot, press(kb.Slot(svc=1, ts=ts)))
+    await dp.feed_update(bot, press(kb.Confirm(svc=1, ts=ts)))
+    await dp.feed_update(bot, command("/privacy"))
+    assert api.texts()[-1].startswith("Who keeps your data")
+    await dp.feed_update(bot, command("/delete_me"))
+    assert api.texts()[-1] == "Delete your data and all your bookings?"

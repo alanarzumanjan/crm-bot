@@ -22,6 +22,21 @@ services:
       retries: 10
     # No ports: the database is reachable only from the bot container.
 
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    logging: *logging
+    # snapshot to disk so half-finished bookings survive a server reboot too
+    command: ["redis-server", "--save", "60", "1", "--appendonly", "no"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # No ports: reachable only from the bot container.
+
   bot:
     build: .
     restart: unless-stopped
@@ -30,6 +45,9 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
 
 volumes:
   pgdata:
+  redisdata:

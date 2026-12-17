@@ -245,6 +245,11 @@ async def finish_booking(
     )
 
 
+async def privacy(message: Message, lang: str, settings: Settings) -> None:
+    owner = ", ".join(x for x in [settings.business_name, settings.business_phone] if x)
+    await message.answer(t(lang, "privacy_full", business=owner or t(lang, "privacy_owner")))
+
+
 async def delete_me(message: Message, lang: str) -> None:
     await message.answer(t(lang, "delete_confirm"), reply_markup=kb.delete(lang))
 
@@ -480,6 +485,9 @@ async def contacts(callback: CallbackQuery, session: AsyncSession, lang: str, se
 def build_router() -> Router:
     r = Router(name="client")
     r.message.register(start, CommandStart())
+    # commands work at any step, so they come before the contact step catches all text
+    r.message.register(privacy, Command("privacy"))
+    r.message.register(delete_me, Command("delete_me"))
     r.callback_query.register(choose_language, kb.Lang.filter())
     r.callback_query.register(language_menu, kb.Menu.filter(F.action == "language"))
     r.callback_query.register(show_services, kb.Menu.filter(F.action == "book"))
@@ -499,6 +507,5 @@ def build_router() -> Router:
     r.callback_query.register(confirm, kb.Confirm.filter())
     r.message.register(got_contact, ContactStep.waiting, F.contact)
     r.message.register(contact_expected, ContactStep.waiting)
-    r.message.register(delete_me, Command("delete_me"))
     r.callback_query.register(delete_confirmed, kb.Delete.filter())
     return r

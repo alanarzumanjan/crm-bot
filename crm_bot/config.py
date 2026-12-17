@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     # older single-master setting, still accepted
     admin_id: int | None = None
     database_url: str = Field(min_length=1)
+    # where half-finished conversations live; empty keeps them in memory (lost on restart)
+    redis_url: str = ""
     timezone: str = "Europe/Riga"
     # shown to clients under Contacts; address also goes into confirmations and reminders
     business_name: str = ""

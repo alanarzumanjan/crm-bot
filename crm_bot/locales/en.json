@@ -1,6 +1,6 @@
 {
   "choose_language": "Choose a language.",
-  "privacy": "To make bookings the bot stores your name, phone number and Telegram ID. They are used only for your bookings. Send /delete_me to remove them.",
+  "privacy": "To make bookings the bot stores your name, phone number and Telegram ID. They are used only for your bookings. Send /delete_me to remove them. Details: /privacy.",
   "menu": "What would you like to do?",
   "btn_book": "Book",
   "btn_language": "Language",
@@ -51,5 +51,7 @@
     "Fri",
     "Sat",
     "Sun"
-  ]
+  ],
+  "privacy_full": "Who keeps your data: {business}.\nWhat is stored: your name, phone number, Telegram ID and your bookings.\nWhy: to book your visits, send reminders and let the master contact you about a booking.\nWho sees it: only the master. It is not sold or used for advertising.\nHow long: until you delete it. Send /delete_me to delete your data and bookings at any time.",
+  "privacy_owner": "the master of this bot"
 }

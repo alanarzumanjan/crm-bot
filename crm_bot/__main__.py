@@ -11,11 +11,13 @@ from crm_bot.app import build_dispatcher
 from crm_bot.booking import Rules
 from crm_bot.config import get_settings
 from crm_bot.db import make_engine, make_sessionmaker
+from crm_bot.storage import make_storage
 
 log = logging.getLogger("crm_bot")
 
 CLIENT_COMMANDS = [
     BotCommand(command="start", description="Book"),
+    BotCommand(command="privacy", description="How my data is used"),
     BotCommand(command="delete_me", description="Delete my data"),
 ]
 MASTER_COMMANDS = [
@@ -40,7 +42,10 @@ async def main() -> None:
     log.info("database reachable")
 
     sessionmaker = make_sessionmaker(engine)
-    dp = build_dispatcher(settings, sessionmaker)
+    storage = make_storage(settings.redis_url)
+    if not settings.redis_url:
+        log.warning("REDIS_URL is empty: conversations in progress are lost on restart")
+    dp = build_dispatcher(settings, sessionmaker, storage)
     bot = Bot(settings.bot_token)
     await bot.set_my_commands(CLIENT_COMMANDS, scope=BotCommandScopeDefault())
     for admin_id in settings.admins:
@@ -56,6 +61,7 @@ async def main() -> None:
         await dp.start_polling(bot)
     finally:
         reminder_task.cancel()
+        await storage.close()
         await bot.session.close()
         await engine.dispose()
 

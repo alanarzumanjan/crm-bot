@@ -1,6 +1,6 @@
 {
   "choose_language": "Izvēlieties valodu.",
-  "privacy": "Pierakstiem bots saglabā jūsu vārdu, tālruņa numuru un Telegram ID. Tie tiek izmantoti tikai jūsu pierakstiem. Lai tos dzēstu, nosūtiet /delete_me.",
+  "privacy": "Pierakstiem bots saglabā jūsu vārdu, tālruņa numuru un Telegram ID. Tie tiek izmantoti tikai jūsu pierakstiem. Lai tos dzēstu, nosūtiet /delete_me. Sīkāk: /privacy.",
   "menu": "Ko vēlaties darīt?",
   "btn_book": "Pierakstīties",
   "btn_language": "Valoda",
@@ -51,5 +51,7 @@
     "Pk",
     "S",
     "Sv"
-  ]
+  ],
+  "privacy_full": "Kas glabā jūsu datus: {business}.\nKas tiek glabāts: jūsu vārds, tālruņa numurs, Telegram ID un jūsu pieraksti.\nKāpēc: lai pierakstītu jūs uz vizītēm, sūtītu atgādinājumus un meistars varētu ar jums sazināties par pierakstu.\nKas tos redz: tikai meistars. Dati netiek pārdoti un netiek izmantoti reklāmai.\nCik ilgi: līdz jūs tos dzēšat. Nosūtiet /delete_me, lai jebkurā laikā dzēstu savus datus un pierakstus.",
+  "privacy_owner": "šī bota meistars"
 }
