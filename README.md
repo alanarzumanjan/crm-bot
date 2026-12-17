@@ -1,6 +1,6 @@
 crm-bot is a Telegram bot for booking appointments with a single master, such as a barber. Clients pick a service, a day and a time; the master gets a message for every booking. One bot and one database per business.
 
-Status: the MVP is feature complete: booking, cancellation and rescheduling by the client, reminders, master commands. Next is a test week on the VPS.
+Status: MVP plus master tools (button menu, manual bookings, blocked time, breaks). Running on the VPS for a test week.
 
 Stack: Python 3.13, aiogram 3, SQLAlchemy 2 (async) with asyncpg, Alembic, PostgreSQL 16, Docker Compose.
 
@@ -15,26 +15,28 @@ docker compose logs -f bot
 
 The bot container applies migrations on start, then starts polling. The database port is not exposed.
 
-Masters are the Telegram users listed in `ADMIN_IDS`, comma separated (`111,222`). Every master can use the commands below and gets every booking notice. For a master /start shows the command list instead of the booking menu, so test booking from another account. The older single `ADMIN_ID` still works.
+Masters are the Telegram users listed in `ADMIN_IDS`, comma separated (`111,222`). Every master gets every booking notice. For a master /start opens a button menu instead of the booking flow, so test booking from another account. The older single `ADMIN_ID` still works.
+
+The menu covers daily work without typing: today, tomorrow and the week with cancel buttons; adding a booking for a phone call or a walk-in (service, day, time, then name and phone or skip); blocking time (day, start, 30 min to until closing); closing a day. Setup and rare changes are commands:
 
 ```
-/today, /tomorrow, /week        bookings, with cancel buttons for a day
-/cancel 12                      cancel booking #12, the client is told
-/hours                          working hours for the week
-/hours mon 10:00-19:00          set a day
-/hours sun off                  close a weekday
-/off                            planned days off
-/off 20.01-22.01 vacation       add days off, lists bookings that clash
-/on 3                           remove day off #3
+/add 18.12 14:00 1 Anna +37120000000   book by hand, service #1, any time
+/block 18.12 13:00-14:00 lunch         block time, /unblock 3 removes it
+/cancel 12                             cancel booking #12
+/hours mon 10:00-19:00 break 13:00-14:00
+/hours sun off
+/off 20.01-22.01 vacation              days off, /on 3 removes, /off lists
 /services
 /service_add 30 15 Haircut | Griezums | Стрижка
-/service_price 1 20
-/service_duration 1 45
+/service_price 1 20, /service_duration 1 45
 /service_name 1 Haircut | Griezums | Стрижка
 /service_hide 1, /service_show 1
+/help                                  all of the above
 ```
 
-Adding a day off does not cancel bookings on it; the master decides. Changing a service's length does not touch existing bookings.
+Bookings the master makes are not limited by working hours, so a late client fits in, but they cannot overlap other bookings or blocked time. Clients without Telegram are stored with name and phone only; the same phone number reuses the same client. They get no messages, and the master is reminded to call them when canceling. Blocked time, breaks and days off hide those times from clients. Adding them does not cancel existing bookings; the master is shown which ones clash.
+
+Contacts for clients come from `.env`: `BUSINESS_NAME`, `BUSINESS_ADDRESS`, `BUSINESS_PHONE`, `BUSINESS_MAP_URL`, written without quotes. The Contacts button shows them with the working hours, and the address is added to confirmations and reminders.
 
 How booking works: /start, language, service, day, time, confirm, then the client shares a phone number once. Days and times come from `crm_bot/slots.py`, which takes working hours, days off, existing bookings and the service length, and returns start times on a 30-minute grid. Clients can book from one hour ahead up to 14 days ahead; both limits are in `.env`.
 
