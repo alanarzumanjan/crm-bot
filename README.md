@@ -1,6 +1,6 @@
 crm-bot is a Telegram bot for booking appointments with a single master, such as a barber. Clients pick a service, a day and a time; the master gets a message for every booking. One bot and one database per business.
 
-Status: the client booking flow works. Master commands, cancellation, rescheduling and reminders are next.
+Status: client booking and master commands work. Cancellation and rescheduling by the client, and reminders, are next.
 
 Stack: Python 3.13, aiogram 3, SQLAlchemy 2 (async) with asyncpg, Alembic, PostgreSQL 16, Docker Compose.
 
@@ -15,19 +15,26 @@ docker compose logs -f bot
 
 The bot container applies migrations on start, then starts polling. The database port is not exposed.
 
-Until the master commands exist, services and working hours are added with SQL:
+The master is the Telegram user with `ADMIN_ID`. For them /start shows the command list instead of the booking menu, so test booking from another account.
 
-```bash
-docker compose exec db psql -U crm_bot crm_bot
+```
+/today, /tomorrow, /week        bookings, with cancel buttons for a day
+/cancel 12                      cancel booking #12, the client is told
+/hours                          working hours for the week
+/hours mon 10:00-19:00          set a day
+/hours sun off                  close a weekday
+/off                            planned days off
+/off 20.01-22.01 vacation       add days off, lists bookings that clash
+/on 3                           remove day off #3
+/services
+/service_add 30 15 Haircut | Griezums | Стрижка
+/service_price 1 20
+/service_duration 1 45
+/service_name 1 Haircut | Griezums | Стрижка
+/service_hide 1, /service_show 1
 ```
 
-```sql
-INSERT INTO services (name_lv, name_ru, name_en, duration_min, price)
-VALUES ('Griezums', 'Стрижка', 'Haircut', 30, 15);
-
--- weekday 0 is Monday; no row means a day off
-INSERT INTO working_hours VALUES (0, '10:00', '19:00'), (1, '10:00', '19:00');
-```
+Adding a day off does not cancel bookings on it; the master decides. Changing a service's length does not touch existing bookings.
 
 How booking works: /start, language, service, day, time, confirm, then the client shares a phone number once. Days and times come from `crm_bot/slots.py`, which takes working hours, days off, existing bookings and the service length, and returns start times on a 30-minute grid. Clients can book from one hour ahead up to 14 days ahead; both limits are in `.env`.
 
@@ -44,7 +51,8 @@ crm_bot/
   slots.py        free slot calculation, no I/O
   booking.py      booking rules on top of the database
   repo.py         queries
-  handlers/       Telegram handlers
+  handlers/       Telegram handlers, admin and client
+  admin_parse.py  parsing of master command arguments
   keyboards.py    inline keyboards and callback data
   middleware.py   one DB session per update, loads the client
   i18n.py         texts and formatting
