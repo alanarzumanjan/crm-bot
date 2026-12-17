@@ -1,8 +1,6 @@
 """Client side: language, booking flow, data deletion."""
 
 import logging
-from datetime import datetime, timezone
-
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command, CommandStart
@@ -11,7 +9,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message, ReplyKeyboardRemove
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from crm_bot import booking, keyboards as kb, repo
+from crm_bot import booking, clock, keyboards as kb, repo
 from crm_bot.booking import Rules, SlotUnavailable
 from crm_bot.config import Settings
 from crm_bot.i18n import TEXTS, fmt_date, fmt_price, fmt_time, t
@@ -22,10 +20,6 @@ log = logging.getLogger(__name__)
 
 class ContactStep(StatesGroup):
     waiting = State()
-
-
-def now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 async def edit(callback: CallbackQuery, text: str, markup: InlineKeyboardMarkup | None = None) -> None:
@@ -83,7 +77,7 @@ async def show_days(
     prefix: str = "",
 ) -> None:
     try:
-        days = await booking.available_days(session, rules, service_id, now())
+        days = await booking.available_days(session, rules, service_id, clock.now())
     except SlotUnavailable:
         await edit(callback, t(lang, "no_services"), kb.menu(lang))
         return
@@ -107,7 +101,7 @@ async def choose_day(
 ) -> None:
     day = kb.parse_day(callback_data.day)
     try:
-        slots = await booking.available_times(session, rules, callback_data.svc, day, now())
+        slots = await booking.available_times(session, rules, callback_data.svc, day, clock.now())
     except SlotUnavailable:
         slots = []
     if not slots:
@@ -205,12 +199,12 @@ async def finish_booking(
 ) -> None:
     starts_at = kb.from_ts(ts)
     try:
-        created, service = await booking.book(session, rules, client, service_id, starts_at, now())
+        created, service = await booking.book(session, rules, client, service_id, starts_at, clock.now())
     except SlotUnavailable:
         await session.commit()  # keep the contact if it was just shared
         await message.answer(t(lang, "slot_taken"), reply_markup=ReplyKeyboardRemove())
         try:
-            days = await booking.available_days(session, rules, service_id, now())
+            days = await booking.available_days(session, rules, service_id, clock.now())
         except SlotUnavailable:
             await message.answer(t(lang, "menu"), reply_markup=kb.menu(lang))
             return
@@ -255,7 +249,7 @@ async def delete_confirmed(
         await edit(callback, t(lang, "menu"), kb.menu(lang))
         return
 
-    upcoming = await repo.upcoming_bookings(session, client.id, now())
+    upcoming = await repo.upcoming_bookings(session, client.id, clock.now())
     name = client.name or "A client"
     await repo.delete_client(session, client.id)
     await session.commit()

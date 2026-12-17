@@ -1,7 +1,8 @@
 from aiogram import Router
 
-from crm_bot.handlers import client
+from crm_bot.handlers import admin, client
 
 
 def build_routers() -> list[Router]:
-    return [client.build_router()]
+    # admin first: its filter lets only the master through, the rest falls to client
+    return [admin.build_router(), client.build_router()]

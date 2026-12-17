@@ -2,6 +2,8 @@ import asyncio
 import logging
 
 from aiogram import Bot
+from aiogram.exceptions import TelegramAPIError
+from aiogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefault
 from sqlalchemy import text
 
 from crm_bot.app import build_dispatcher
@@ -9,6 +11,20 @@ from crm_bot.config import get_settings
 from crm_bot.db import make_engine, make_sessionmaker
 
 log = logging.getLogger("crm_bot")
+
+CLIENT_COMMANDS = [
+    BotCommand(command="start", description="Book"),
+    BotCommand(command="delete_me", description="Delete my data"),
+]
+MASTER_COMMANDS = [
+    BotCommand(command="today", description="Bookings today"),
+    BotCommand(command="tomorrow", description="Bookings tomorrow"),
+    BotCommand(command="week", description="Bookings for 7 days"),
+    BotCommand(command="hours", description="Working hours"),
+    BotCommand(command="off", description="Days off"),
+    BotCommand(command="services", description="Services"),
+    BotCommand(command="help", description="All commands"),
+]
 
 
 async def main() -> None:
@@ -22,6 +38,12 @@ async def main() -> None:
 
     dp = build_dispatcher(settings, make_sessionmaker(engine))
     bot = Bot(settings.bot_token)
+    await bot.set_my_commands(CLIENT_COMMANDS, scope=BotCommandScopeDefault())
+    try:
+        await bot.set_my_commands(MASTER_COMMANDS, scope=BotCommandScopeChat(chat_id=settings.admin_id))
+    except TelegramAPIError:
+        # the master has not opened the bot yet; restart after they do
+        log.warning("could not set master commands")
     try:
         await dp.start_polling(bot)
     finally:

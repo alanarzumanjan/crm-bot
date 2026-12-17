@@ -1,99 +1,19 @@
 """The client flow end to end through the dispatcher, with a fake Telegram API."""
 
-from datetime import datetime, time
-from itertools import count
-from zoneinfo import ZoneInfo
+from datetime import datetime
 
 import pytest
-from aiogram import Bot
-from aiogram.client.session.base import BaseSession
-from aiogram.methods import AnswerCallbackQuery, EditMessageText, SendMessage
-from aiogram.types import CallbackQuery, Chat, Contact, Message, MessageEntity, Update, User
+from aiogram.types import Contact
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from crm_bot import keyboards as kb
-from crm_bot.app import build_dispatcher
-from crm_bot.config import Settings
-from crm_bot.handlers import client as handlers
-from tests.conftest import URL
-
-RIGA = ZoneInfo("Europe/Riga")
-NOW = datetime(2027, 1, 10, 18, tzinfo=RIGA)  # Sunday
-ADMIN = 999
-USER = User(id=100, is_bot=False, first_name="Anna")
-CHAT = Chat(id=100, type="private")
-ids = count(1)
-
-
-class FakeSession(BaseSession):
-    def __init__(self):
-        super().__init__()
-        self.sent: list = []
-
-    async def make_request(self, bot, method, timeout=None):
-        self.sent.append(method)
-        if isinstance(method, (SendMessage, EditMessageText)):
-            chat_id = getattr(method, "chat_id", None) or CHAT.id
-            return Message(
-                message_id=next(ids), date=NOW, chat=Chat(id=chat_id, type="private"), text=method.text
-            )
-        if isinstance(method, AnswerCallbackQuery):
-            return True
-        raise AssertionError(f"unexpected method {type(method).__name__}")
-
-    async def stream_content(self, *args, **kwargs):
-        raise NotImplementedError
-
-    async def close(self):
-        pass
-
-    def texts(self) -> list[str]:
-        return [m.text for m in self.sent if isinstance(m, (SendMessage, EditMessageText))]
-
-    def last_markup(self):
-        return [m for m in self.sent if isinstance(m, (SendMessage, EditMessageText))][-1].reply_markup
-
-
-def message(**kwargs) -> Update:
-    msg = Message(message_id=next(ids), date=NOW, chat=CHAT, from_user=USER, **kwargs)
-    return Update(update_id=next(ids), message=msg)
-
-
-def command(name: str) -> Update:
-    return message(text=name, entities=[MessageEntity(type="bot_command", offset=0, length=len(name))])
-
-
-def press(data) -> Update:
-    packed = data if isinstance(data, str) else data.pack()
-    host = Message(message_id=next(ids), date=NOW, chat=CHAT, from_user=USER, text="x")
-    query = CallbackQuery(id=str(next(ids)), from_user=USER, chat_instance="c", data=packed, message=host)
-    return Update(update_id=next(ids), callback_query=query)
+from tests.fake_telegram import ADMIN, CLIENT, RIGA, bot_env, command, message, press
 
 
 @pytest.fixture
 async def env(migrated, conn, monkeypatch):
-    await conn.execute(
-        text(
-            "INSERT INTO services (name_lv, name_ru, name_en, duration_min, price) "
-            "VALUES ('Griezums', 'Стрижка', 'Haircut', 30, 15)"
-        )
-    )
-    for weekday in range(5):
-        await conn.execute(
-            text("INSERT INTO working_hours VALUES (:d, :s, :e)"),
-            {"d": weekday, "s": time(10), "e": time(12)},
-        )
-    await conn.commit()
-    monkeypatch.setattr(handlers, "now", lambda: NOW)
-
-    engine = create_async_engine(URL)
-    settings = Settings(bot_token="1:test", admin_id=ADMIN, database_url=URL)
-    dp = build_dispatcher(settings, async_sessionmaker(engine, expire_on_commit=False))
-    session = FakeSession()
-    bot = Bot("1:test", session=session)
-    yield dp, bot, session, conn
-    await engine.dispose()
+    async for dp, bot, api in bot_env(conn, monkeypatch):
+        yield dp, bot, api, conn
 
 
 async def test_new_client_books_a_haircut(env):
@@ -125,14 +45,14 @@ async def test_new_client_books_a_haircut(env):
     assert api.texts()[-1].startswith("Share your phone number")
 
     someone_else = Contact(phone_number="+37100000000", first_name="Other", user_id=555)
-    await dp.feed_update(bot, message(contact=someone_else))
+    await dp.feed_update(bot, message(CLIENT, contact=someone_else))
     assert api.texts()[-1].startswith("Please share your own contact")
 
-    own = Contact(phone_number="+37120000000", first_name="Anna", last_name="B", user_id=USER.id)
-    await dp.feed_update(bot, message(contact=own))
+    own = Contact(phone_number="+37120000000", first_name="Anna", last_name="B", user_id=CLIENT.id)
+    await dp.feed_update(bot, message(CLIENT, contact=own))
     assert api.texts()[-2] == "You are booked: Haircut, Mon 11.01 at 10:00."
     admin_msg = api.sent[-1]
-    assert admin_msg.chat_id == ADMIN
+    assert admin_msg.chat_id == ADMIN.id
     assert "Haircut, Mon 11.01 at 10:00" in admin_msg.text and "+37120000000" in admin_msg.text
 
     row = (await conn.execute(text("SELECT name, phone FROM clients WHERE telegram_id = 100"))).one()
@@ -186,6 +106,6 @@ async def test_delete_me_removes_data_and_tells_admin(env):
     await dp.feed_update(bot, command("/delete_me"))
     await dp.feed_update(bot, press(kb.Delete(confirm=True)))
     assert "Your data has been deleted." in api.texts()
-    assert api.sent[-1].chat_id == ADMIN
+    assert api.sent[-1].chat_id == ADMIN.id
     assert api.sent[-1].text == "Anna deleted their data. Canceled: Mon 11.01 10:00"
     assert await conn.scalar(text("SELECT count(*) FROM clients")) == 0
