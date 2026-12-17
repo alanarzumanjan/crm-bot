@@ -1,24 +1,14 @@
-"""Entry point. For now the bot only answers /start, so the deploy can be
-checked end to end; the booking flow comes in step 3 of the spec."""
-
 import asyncio
 import logging
 
-from aiogram import Bot, Dispatcher
-from aiogram.filters import CommandStart
-from aiogram.types import Message
+from aiogram import Bot
 from sqlalchemy import text
 
+from crm_bot.app import build_dispatcher
 from crm_bot.config import get_settings
-from crm_bot.db import make_engine
+from crm_bot.db import make_engine, make_sessionmaker
 
 log = logging.getLogger("crm_bot")
-dp = Dispatcher()
-
-
-@dp.message(CommandStart())
-async def start(message: Message) -> None:
-    await message.answer("Бот работает. Запись появится в следующей версии.")
 
 
 async def main() -> None:
@@ -30,6 +20,7 @@ async def main() -> None:
         await conn.execute(text("SELECT 1"))
     log.info("database reachable")
 
+    dp = build_dispatcher(settings, make_sessionmaker(engine))
     bot = Bot(settings.bot_token)
     try:
         await dp.start_polling(bot)
