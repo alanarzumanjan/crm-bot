@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from crm_bot import booking, clock, keyboards as kb, repo
 from crm_bot.booking import BookingNotFound, Rules, SlotUnavailable, TooLate
 from crm_bot.config import Settings
-from crm_bot.i18n import TEXTS, fmt_date, fmt_price, fmt_time, t
+from crm_bot.i18n import TEXTS, fmt_date, fmt_price, fmt_time, t, with_address
 from crm_bot.models import LANGUAGES, Booking, Client, Service
 
 log = logging.getLogger(__name__)
@@ -220,7 +220,10 @@ async def finish_booking(
 
     local = created.starts_at.astimezone(rules.tz)
     await message.answer(
-        t(lang, "booked", service=service.name(lang), date=fmt_date(lang, local), time=fmt_time(local)),
+        with_address(
+            t(lang, "booked", service=service.name(lang), date=fmt_date(lang, local), time=fmt_time(local)),
+            settings.business_address,
+        ),
         reply_markup=ReplyKeyboardRemove(),
     )
     await notify_admin(
@@ -440,13 +443,28 @@ async def move_do(
         return
     await session.commit()
     await callback.answer()
-    await edit(callback, t(lang, "moved", service=service.name(lang), **when(lang, new, rules)), kb.menu(lang))
+    moved = t(lang, "moved", service=service.name(lang), **when(lang, new, rules))
+    await edit(callback, with_address(moved, settings.business_address), kb.menu(lang))
     was, now_ = when("en", old, rules), when("en", new, rules)
     await notify_admin(
         bot, settings,
         f"Moved by client: {service.name_en}, from {was['date']} {was['time']} "
         f"to {now_['date']} {now_['time']}\n{client_line(client)}",
     )
+
+
+async def contacts(callback: CallbackQuery, session: AsyncSession, lang: str, settings: Settings) -> None:
+    lines = [x for x in [settings.business_name, settings.business_address,
+                         settings.business_map_url, settings.business_phone] if x]
+    rows = {r.weekday: r for r in await repo.working_hours(session)}
+    weekdays = TEXTS.get(lang, TEXTS["en"])["weekdays"]
+    hours = []
+    for wd, name in enumerate(weekdays):
+        r = rows.get(wd)
+        hours.append(f"{name} {r.start_time:%H:%M}-{r.end_time:%H:%M}" if r else f"{name} {t(lang, 'closed')}")
+    text = "\n".join(lines + ["", t(lang, "contacts_hours"), *hours]).strip()
+    await edit(callback, text, kb.menu(lang))
+    await callback.answer()
 
 def build_router() -> Router:
     r = Router(name="client")
@@ -456,6 +474,7 @@ def build_router() -> Router:
     r.callback_query.register(show_services, kb.Menu.filter(F.action == "book"))
     r.callback_query.register(main_menu, kb.Menu.filter(F.action == "start"))
     r.callback_query.register(my_bookings, kb.Menu.filter(F.action == "mine"))
+    r.callback_query.register(contacts, kb.Menu.filter(F.action == "contacts"))
     r.callback_query.register(booking_details, kb.Mine.filter())
     r.callback_query.register(cancel_ask, kb.CancelAsk.filter())
     r.callback_query.register(cancel_do, kb.CancelDo.filter())

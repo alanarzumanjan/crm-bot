@@ -19,6 +19,7 @@ CLIENT_COMMANDS = [
     BotCommand(command="delete_me", description="Delete my data"),
 ]
 MASTER_COMMANDS = [
+    BotCommand(command="start", description="Menu"),
     BotCommand(command="today", description="Bookings today"),
     BotCommand(command="tomorrow", description="Bookings tomorrow"),
     BotCommand(command="week", description="Bookings for 7 days"),
@@ -49,7 +50,7 @@ async def main() -> None:
             # this master has not opened the bot yet; restart after they do
             log.warning("could not set master commands for %s", admin_id)
     reminder_task = asyncio.create_task(
-        reminders.run(bot, sessionmaker, Rules.from_settings(settings))
+        reminders.run(bot, sessionmaker, Rules.from_settings(settings), settings.business_address)
     )
     try:
         await dp.start_polling(bot)

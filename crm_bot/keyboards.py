@@ -21,7 +21,7 @@ class Lang(CallbackData, prefix="lang"):
 
 
 class Menu(CallbackData, prefix="menu"):
-    action: str  # book, mine, language
+    action: str  # start, book, mine, contacts, language
 
 
 class Svc(CallbackData, prefix="svc"):
@@ -106,8 +106,9 @@ def menu(lang: str) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     kb.button(text=t(lang, "btn_book"), callback_data=Menu(action="book"))
     kb.button(text=t(lang, "btn_my_bookings"), callback_data=Menu(action="mine"))
+    kb.button(text=t(lang, "btn_contacts"), callback_data=Menu(action="contacts"))
     kb.button(text=t(lang, "btn_language"), callback_data=Menu(action="language"))
-    kb.adjust(1)
+    kb.adjust(1, 1, 2)
     return kb.as_markup()
 
 

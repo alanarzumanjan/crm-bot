@@ -39,6 +39,9 @@
   "moved": "Booking moved: {service}, {date} at {time}.",
   "reminder_24h": "Reminder: {service}, {date} at {time}. To cancel or reschedule, send /start and open My bookings.",
   "reminder_2h": "Reminder: {service}, {date} at {time}.",
+  "btn_contacts": "Contacts",
+  "contacts_hours": "Working hours:",
+  "closed": "closed",
   "weekdays": [
     "Mon",
     "Tue",

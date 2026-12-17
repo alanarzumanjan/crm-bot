@@ -33,3 +33,7 @@ def fmt_time(moment: datetime) -> str:
 def fmt_price(price: Decimal, currency: str) -> str:
     amount = f"{price:.0f}" if price == price.to_integral_value() else f"{price:.2f}"
     return f"{amount} {currency}"
+
+
+def with_address(text: str, address: str) -> str:
+    return f"{text}\n{address}" if address else text

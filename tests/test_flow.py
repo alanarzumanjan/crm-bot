@@ -190,3 +190,32 @@ async def test_cannot_touch_someone_elses_booking(env):
     await dp.feed_update(bot, press(kb.CancelDo(id=1)))
     assert api.texts()[-1] == "This booking is no longer active."
     assert await conn.scalar(text("SELECT status FROM bookings")) == "active"
+
+
+@pytest.fixture
+async def env_with_contacts(migrated, conn, monkeypatch):
+    contacts = {
+        "business_name": "Fade Studio",
+        "business_address": "Brivibas iela 1, Riga",
+        "business_phone": "+37120000000",
+    }
+    async for dp, bot, api in bot_env(conn, monkeypatch, **contacts):
+        yield dp, bot, api, conn
+
+
+async def test_contacts_and_address_in_confirmation(env_with_contacts):
+    dp, bot, api, conn = env_with_contacts
+    await conn.execute(
+        text("INSERT INTO clients (telegram_id, name, phone, language) VALUES (100, 'Anna', '+371', 'lv')")
+    )
+    await conn.commit()
+
+    await dp.feed_update(bot, press(kb.Menu(action="contacts")))
+    lines = api.texts()[-1].splitlines()
+    assert lines[:3] == ["Fade Studio", "Brivibas iela 1, Riga", "+37120000000"]
+    assert lines[4:6] == ["Darba laiks:", "P 10:00-12:00"]
+    assert lines[-1] == "Sv slēgts"
+
+    ts = kb.to_ts(datetime(2027, 1, 11, 11, tzinfo=RIGA))
+    await dp.feed_update(bot, press(kb.Confirm(svc=1, ts=ts)))
+    assert api.texts_to(CLIENT.id)[-1] == "Jūs esat pierakstīts: Griezums, P 11.01 plkst. 11:00.\nBrivibas iela 1, Riga"

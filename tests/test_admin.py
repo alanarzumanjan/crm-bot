@@ -38,10 +38,12 @@ async def test_client_cannot_use_master_commands(env):
     assert api.texts() == []
 
 
-async def test_start_shows_help_to_master(env):
+async def test_start_shows_menu_to_master(env):
     dp, bot, api, _ = env
     await dp.feed_update(bot, command("/start", ADMIN))
-    assert api.texts()[-1].startswith("Bookings\n/today")
+    assert api.texts()[-1] == "Menu"
+    labels = [b.text for row in api.last_markup().inline_keyboard for b in row]
+    assert labels[:6] == ["Today", "Tomorrow", "Week", "Add booking", "Block time", "Close a day"]
 
 
 async def test_hours(env):
@@ -50,7 +52,7 @@ async def test_hours(env):
     await dp.feed_update(bot, command("/hours fri off", ADMIN))
     table = api.texts()[-1].splitlines()
     assert table[0] == "Mon 10:00-12:00"
-    assert table[4:] == ["Fri off", "Sat 10:00-15:00", "Sun off"]
+    assert table[4:7] == ["Fri off", "Sat 10:00-15:00", "Sun off"]
 
     await dp.feed_update(bot, command("/hours mon 19-10", ADMIN))
     assert api.texts()[-1].startswith("start must be before end")
@@ -82,7 +84,7 @@ async def test_day_off_warns_about_bookings(env):
     assert "Tue 12.01 #1 10:00-10:30 Haircut, Anna, +371" in reply
 
     await dp.feed_update(bot, command("/off", ADMIN))
-    assert api.texts()[-1] == "#1 12.01.2027-13.01.2027 training"
+    assert api.texts()[-1].startswith("#1 12.01.2027-13.01.2027 training\n")
     await dp.feed_update(bot, command("/on 1", ADMIN))
     assert api.texts()[-1] == "Day off #1 removed."
 
@@ -100,7 +102,8 @@ async def test_tomorrow_and_cancel_tells_client(env):
     assert api.texts()[-1].startswith("Cancel this booking?")
     await dp.feed_update(bot, press(CancelDo(id=1, yes=True), ADMIN))
 
-    to_client = api.messages()[-1]
+    assert api.texts()[-1].startswith("Canceled.")
+    to_client = api.messages()[-2]
     assert to_client.chat_id == CLIENT.id
     assert to_client.text.startswith("Мастер отменил вашу запись: Стрижка, Пн 11.01 в 10:00.")
     assert await conn.scalar(text("SELECT status FROM bookings WHERE id = 1")) == "canceled_by_master"

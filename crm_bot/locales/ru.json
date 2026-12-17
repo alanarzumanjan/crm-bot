@@ -39,6 +39,9 @@
   "moved": "Запись перенесена: {service}, {date} в {time}.",
   "reminder_24h": "Напоминание: {service}, {date} в {time}. Чтобы отменить или перенести, отправьте /start и откройте «Мои записи».",
   "reminder_2h": "Напоминание: {service}, {date} в {time}.",
+  "btn_contacts": "Контакты",
+  "contacts_hours": "Часы работы:",
+  "closed": "выходной",
   "weekdays": [
     "Пн",
     "Вт",

@@ -97,12 +97,14 @@ async def seed_haircut_and_hours(conn) -> None:
     await conn.commit()
 
 
-async def bot_env(conn, monkeypatch):
+async def bot_env(conn, monkeypatch, **settings_kwargs):
     """Seeds data, fixes the clock and yields (dispatcher, bot, fake api)."""
     await seed_haircut_and_hours(conn)
     monkeypatch.setattr(clock, "now", lambda: NOW)
     engine = create_async_engine(URL)
-    settings = Settings(bot_token="1:test", admin_ids=f"{ADMIN.id},{ADMIN2.id}", database_url=URL)
+    settings = Settings(
+        bot_token="1:test", admin_ids=f"{ADMIN.id},{ADMIN2.id}", database_url=URL, **settings_kwargs
+    )
     dp = build_dispatcher(settings, async_sessionmaker(engine, expire_on_commit=False))
     api = FakeSession()
     try:

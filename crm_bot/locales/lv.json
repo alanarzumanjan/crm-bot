@@ -39,6 +39,9 @@
   "moved": "Pieraksts pārcelts: {service}, {date} plkst. {time}.",
   "reminder_24h": "Atgādinājums: {service}, {date} plkst. {time}. Lai atceltu vai pārceltu, nosūtiet /start un atveriet „Mani pieraksti”.",
   "reminder_2h": "Atgādinājums: {service}, {date} plkst. {time}.",
+  "btn_contacts": "Kontakti",
+  "contacts_hours": "Darba laiks:",
+  "closed": "slēgts",
   "weekdays": [
     "P",
     "O",

@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     admin_id: int | None = None
     database_url: str = Field(min_length=1)
     timezone: str = "Europe/Riga"
+    # shown to clients under Contacts; address also goes into confirmations and reminders
+    business_name: str = ""
+    business_address: str = ""
+    business_phone: str = ""
+    business_map_url: str = ""
     currency: str = "EUR"
     # how many days ahead clients can book
     booking_days: int = Field(default=14, ge=1)

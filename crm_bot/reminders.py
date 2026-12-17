@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from crm_bot import clock, repo
 from crm_bot.booking import Rules
-from crm_bot.i18n import fmt_date, fmt_time, t
+from crm_bot.i18n import fmt_date, fmt_time, t, with_address
 
 log = logging.getLogger(__name__)
 
@@ -47,7 +47,9 @@ def due(
     return result
 
 
-async def send_due(bot: Bot, sessionmaker: async_sessionmaker, rules: Rules, now: datetime) -> int:
+async def send_due(
+    bot: Bot, sessionmaker: async_sessionmaker, rules: Rules, now: datetime, address: str = ""
+) -> int:
     async with sessionmaker() as session:
         bookings, sent = await repo.reminder_candidates(session, now, DAY)
         todo = due(bookings, sent, now)
@@ -68,6 +70,7 @@ async def send_due(bot: Bot, sessionmaker: async_sessionmaker, rules: Rules, now
             date=fmt_date(c.language, local),
             time=fmt_time(local),
         )
+        text = with_address(text, address)
         try:
             await bot.send_message(c.telegram_id, text)
             count += 1
@@ -76,10 +79,12 @@ async def send_due(bot: Bot, sessionmaker: async_sessionmaker, rules: Rules, now
     return count
 
 
-async def run(bot: Bot, sessionmaker: async_sessionmaker, rules: Rules, interval: float = 60) -> None:
+async def run(
+    bot: Bot, sessionmaker: async_sessionmaker, rules: Rules, address: str = "", interval: float = 60
+) -> None:
     while True:
         try:
-            sent = await send_due(bot, sessionmaker, rules, clock.now())
+            sent = await send_due(bot, sessionmaker, rules, clock.now(), address)
             if sent:
                 log.info("sent %d reminders", sent)
         except Exception:
