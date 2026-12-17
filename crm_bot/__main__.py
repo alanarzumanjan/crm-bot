@@ -6,7 +6,9 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefault
 from sqlalchemy import text
 
+from crm_bot import reminders
 from crm_bot.app import build_dispatcher
+from crm_bot.booking import Rules
 from crm_bot.config import get_settings
 from crm_bot.db import make_engine, make_sessionmaker
 
@@ -36,7 +38,8 @@ async def main() -> None:
         await conn.execute(text("SELECT 1"))
     log.info("database reachable")
 
-    dp = build_dispatcher(settings, make_sessionmaker(engine))
+    sessionmaker = make_sessionmaker(engine)
+    dp = build_dispatcher(settings, sessionmaker)
     bot = Bot(settings.bot_token)
     await bot.set_my_commands(CLIENT_COMMANDS, scope=BotCommandScopeDefault())
     try:
@@ -44,9 +47,13 @@ async def main() -> None:
     except TelegramAPIError:
         # the master has not opened the bot yet; restart after they do
         log.warning("could not set master commands")
+    reminder_task = asyncio.create_task(
+        reminders.run(bot, sessionmaker, Rules.from_settings(settings))
+    )
     try:
         await dp.start_polling(bot)
     finally:
+        reminder_task.cancel()
         await bot.session.close()
         await engine.dispose()
 
