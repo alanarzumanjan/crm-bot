@@ -12,6 +12,12 @@ class Settings(BaseSettings):
     admin_id: int
     database_url: str = Field(min_length=1)
     timezone: str = "Europe/Riga"
+    currency: str = "EUR"
+    # how many days ahead clients can book
+    booking_days: int = Field(default=14, ge=1)
+    # the earliest booking is this many minutes from now
+    min_lead_minutes: int = Field(default=60, ge=0)
+    slot_step_minutes: int = Field(default=30, ge=5)
 
     @property
     def tz(self) -> ZoneInfo:

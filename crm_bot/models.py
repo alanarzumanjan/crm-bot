@@ -44,7 +44,7 @@ class Client(Base):
     telegram_id: Mapped[int] = mapped_column(BigInteger, unique=True)
     name: Mapped[str | None] = mapped_column(Text)
     phone: Mapped[str | None] = mapped_column(String(32))
-    language: Mapped[str] = mapped_column(String(2), server_default="lv")
+    language: Mapped[str] = mapped_column(String(2), server_default="en")
     created_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
 
 

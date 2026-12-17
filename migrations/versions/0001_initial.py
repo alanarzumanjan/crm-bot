@@ -27,7 +27,7 @@ def upgrade() -> None:
         sa.Column("telegram_id", sa.BigInteger, nullable=False, unique=True),
         sa.Column("name", sa.Text),
         sa.Column("phone", sa.String(32)),
-        sa.Column("language", sa.String(2), nullable=False, server_default="lv"),
+        sa.Column("language", sa.String(2), nullable=False, server_default="en"),
         sa.Column("created_at", TZ, nullable=False, server_default=sa.func.now()),
         sa.CheckConstraint("language IN ('lv', 'ru', 'en')", name="language_known"),
     )
